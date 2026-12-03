@@ -73,6 +73,34 @@ test('search finds open sessions holding every word, in any field, any case', ()
   assert.deepEqual(keys('mac mini', (a) => [a.key === 'a3' ? 'Mac mini' : 'This Mac']), [['a3'], []])
 })
 
+test('waiting on you goes by urgency, newest first; what to do now drops day-old finished ones', () => {
+  const snap = sampleSnapshot(NOW)
+  const base = snap.waiting[0]
+  const row = (key: string, state: AgentRow['state'], ago: number): AgentRow => ({
+    ...base,
+    key,
+    state,
+    since: NOW - ago,
+    terminalId: `term_${key}`
+  })
+  const H = 3_600_000
+  // The snapshot keeps the longest wait first, as the CLI gives it.
+  snap.waiting = [
+    row('old-done', 'done', 30 * H),
+    row('old-question', 'waiting', 20 * H),
+    row('idle', 'idle', 5 * H),
+    row('done', 'done', 2 * H),
+    row('new-question', 'waiting', 1 * H),
+    row('permission', 'blocked', 3 * H)
+  ]
+  const view = buildView(snap, {})
+  assert.deepEqual(view.fresh.map((a) => a.key), ['permission', 'new-question', 'old-question', 'idle', 'done', 'old-done'])
+  assert.deepEqual(view.todo.map((a) => a.key), ['permission', 'new-question', 'old-question', 'idle', 'done'])
+  assert.equal(view.todoHidden, 1)
+  // The counter still counts every one of them.
+  assert.equal(view.kpis.fresh, 6)
+})
+
 test('a seen session that changes state is new again', () => {
   const snap = sampleSnapshot(NOW)
   const done = snap.waiting[1]

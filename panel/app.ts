@@ -467,8 +467,14 @@ function overview(view: View): string {
       }
       <div class="legend">${legend}</div>
     </div>
-    ${list('What to do now', view.fresh.slice(0, 6), 'Nothing new. All seen or working.')}
-    ${view.fresh.length > 6 ? `<button class="hint" data-tab="sessions">See all ${view.fresh.length} →</button>` : ''}
+    ${list('What to do now', view.todo.slice(0, 6), 'Nothing new. All seen or working.')}
+    ${
+      view.todo.length > 6 || view.todoHidden
+        ? `<button class="hint" data-tab="sessions">See all ${view.fresh.length} waiting on you${
+            view.todoHidden ? `, ${view.todoHidden} finished over a day ago` : ''
+          } →</button>`
+        : ''
+    }
     <p class="hint">Click a session → jump to its terminal. Finished ones you open move to “already seen”.</p>`
 }
 

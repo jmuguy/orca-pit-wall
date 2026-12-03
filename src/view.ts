@@ -39,8 +39,23 @@ export type Office = {
   seen: number
 }
 
+/** What needs you most comes first: a permission blocks the agent, a question too, idle and done can wait. */
+const URGENCY: Record<string, number> = { blocked: 0, waiting: 1, idle: 2, done: 3 }
+
+/** Permission, then question, then idle, then done; newest first within each. */
+export const byUrgency = (a: AgentRow, b: AgentRow): number =>
+  (URGENCY[a.state] ?? 9) - (URGENCY[b.state] ?? 9) || b.since - a.since
+
+/** A finished session older than this leaves "What to do now"; it still waits on you in Sessions. */
+export const TODO_DONE_MS = 24 * 3_600_000
+
 export type View = {
+  /** Waiting on you and not seen yet, by urgency (byUrgency). */
   fresh: AgentRow[]
+  /** "What to do now": `fresh` without finished sessions older than TODO_DONE_MS. */
+  todo: AgentRow[]
+  /** How many of `fresh` that leaves out. */
+  todoHidden: number
   looked: AgentRow[]
   working: AgentRow[]
   offices: Office[]
@@ -50,7 +65,8 @@ export type View = {
 
 export function buildView(snap: Snapshot, seen: Seen): View {
   const isSeen = (a: AgentRow) => isSeenRow(a, seen)
-  const fresh = snap.waiting.filter((a) => !isSeen(a))
+  const fresh = snap.waiting.filter((a) => !isSeen(a)).sort(byUrgency)
+  const todo = fresh.filter((a) => a.state !== 'done' || snap.generatedAt - a.since < TODO_DONE_MS)
   const looked = snap.waiting.filter(isSeen)
 
   const byProject = new Map<string, Office>()
@@ -81,6 +97,8 @@ export function buildView(snap: Snapshot, seen: Seen): View {
 
   return {
     fresh,
+    todo,
+    todoHidden: fresh.length - todo.length,
     looked,
     working: snap.working,
     offices,
