@@ -1,6 +1,6 @@
 // What the visual panel draws, worked out from a snapshot and the sessions already seen.
 // Pure, so src/view.test.ts can check it without a browser.
-import type { AgentRow, RowState, Snapshot, WorktreeRow } from './protocol'
+import type { AgentRow, Snapshot, WorktreeRow } from './protocol'
 
 export type Seen = Record<string, true>
 
@@ -14,8 +14,11 @@ export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state
 export const isSeenRow = (a: AgentRow, seen: Seen): boolean =>
   canBeSeen(a) && (a.read === true || seen[seenKey(a)] === true)
 
-/** Most urgent first within a project: permission, question, idle, done, working. */
-const URGENCY: Record<RowState, number> = { blocked: 0, waiting: 1, idle: 2, done: 3, working: 4 }
+/** Order inside a project box: working, then waiting on you, then already seen; newest first in each. */
+function boxTier(a: AgentRow, isSeen: (a: AgentRow) => boolean): number {
+  if (a.state === 'working') return 0
+  return isSeen(a) ? 2 : 1
+}
 
 /** How many rows of a group live on each machine, in the order first met. */
 export type HostCount = { id: string | null; count: number }
@@ -65,11 +68,7 @@ export function buildView(snap: Snapshot, seen: Seen): View {
   }
   const offices = [...byProject.values()]
   for (const o of offices) {
-    o.sessions.sort((a, b) => {
-      const seenA = isSeen(a) ? 1 : 0
-      const seenB = isSeen(b) ? 1 : 0
-      return seenA - seenB || URGENCY[a.state] - URGENCY[b.state] || a.since - b.since
-    })
+    o.sessions.sort((a, b) => boxTier(a, isSeen) - boxTier(b, isSeen) || b.since - a.since)
   }
   // Projects that need you first, then busy ones, then the rest; ties by name.
   offices.sort(

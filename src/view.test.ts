@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { sampleSnapshot } from './fixtures'
+import type { AgentRow } from './protocol'
 import { buildView, groupPrs, groupWorktrees, pruneSeen, seenKey } from './view'
 
 const NOW = 2_000_000_000_000
@@ -102,4 +103,25 @@ test('one project on several machines is one box, counting sessions and worktree
   const groups = groupWorktrees(snap.worktrees).filter((g) => g.project === 'api')
   assert.equal(groups.length, 1)
   assert.deepEqual(groups[0].hosts, [{ id: null, count: 1 }, { id: 'm', count: 1 }])
+})
+
+test('inside a project box: working first, then waiting on you, then seen, newest first in each', () => {
+  const now = 1_000_000
+  const snap = sampleSnapshot(now)
+  const base = snap.waiting[1]
+  const row = (key: string, state: AgentRow['state'], ago: number, read = false): AgentRow => ({
+    ...base, key, state, since: now - ago, terminalId: `term_${key}`, project: 'p', read
+  })
+  snap.waiting = [
+    row('old-question', 'waiting', 50_000),
+    row('new-done', 'done', 10_000),
+    row('old-done', 'done', 90_000),
+    row('seen-new', 'done', 5_000, true),
+    row('seen-old', 'done', 80_000, true)
+  ]
+  snap.working = [row('work-old', 'working', 70_000), row('work-new', 'working', 1_000)]
+  const box = buildView(snap, {}).offices.find((o) => o.project === 'p')!
+  assert.deepEqual(box.sessions.map((a) => a.key), [
+    'work-new', 'work-old', 'new-done', 'old-question', 'old-done', 'seen-new', 'seen-old'
+  ])
 })
