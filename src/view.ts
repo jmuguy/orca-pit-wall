@@ -126,6 +126,30 @@ export function kpiList(view: View, snap: Snapshot, key: KpiKey): KpiList {
   }
 }
 
+/** The words of a search, lower-cased; empty when there is nothing to search. */
+export const searchTerms = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean)
+
+/**
+ * Open sessions whose text holds every word of the query, in the panel's order: what needs you,
+ * what works, what you already saw. `more` adds text the row does not carry (its machine, its PR).
+ */
+export function searchSessions(
+  view: View,
+  query: string,
+  more: (a: AgentRow) => (string | null | undefined)[] = () => []
+): { rows: AgentRow[]; seen: AgentRow[] } {
+  const terms = searchTerms(query)
+  if (!terms.length) return { rows: [], seen: [] }
+  const hit = (a: AgentRow): boolean => {
+    const text = [a.title, a.project, a.workspace, a.lastMessage, a.activity, a.state, a.agent, ...more(a)]
+      .filter(Boolean)
+      .join('\n')
+      .toLowerCase()
+    return terms.every((t) => text.includes(t))
+  }
+  return { rows: [...view.fresh, ...view.working].filter(hit), seen: view.looked.filter(hit) }
+}
+
 /** Drops keys of sessions that moved or closed, so the record does not grow forever. */
 export function pruneSeen(snap: Snapshot, seen: Seen): Seen | null {
   const live = new Set(snap.waiting.map(seenKey))

@@ -40,6 +40,7 @@ Let's get back to work 🙂
 ## 🌟 Features
 
 - 🚦 **See every session's state:** permission, question, idle, done or working, each with its own icon and color. Only what needs you moves.
+- 🔎 **Search sessions:** press `/` and type: title, project, worktree, last message, tool, agent, machine, state or PR, every word must match.
 - 🔢 **Counters that open:** click Waiting on you, Working, Idle, Sessions, Projects or Worktrees to list what it counts, right there.
 - 🗺 **Org chart:** you → projects → open sessions, with the projects that need you first.
 - 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.

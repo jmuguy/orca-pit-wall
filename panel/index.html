@@ -221,9 +221,27 @@
       .alert { border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); background: color-mix(in srgb, var(--c) 10%, transparent);
         border-radius: 6px; padding: 6px 8px; margin-top: 8px; font-size: 11px; }
       .hint { font-size: 10.5px; color: var(--muted); margin-top: 8px; }
+
+      /* Search */
+      .search { position: relative; margin: 0 0 10px; }
+      .search[hidden] { display: none; }
+      .search input { width: 100%; font: 11.5px var(--sans); color: var(--fg); background: var(--card); border: 1px solid var(--line);
+        border-radius: 6px; padding: 6px 28px 6px 8px; outline: none; }
+      .search input:focus { border-color: color-mix(in srgb, var(--c-done) 60%, var(--line)); }
+      .search input::placeholder { color: var(--muted); }
+      .search kbd { position: absolute; right: 7px; top: 50%; translate: 0 -50%; font: 9.5px var(--mono); color: var(--muted);
+        border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; pointer-events: none; }
+      .search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
+      mark { background: color-mix(in srgb, var(--c-waiting) 35%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
     </style>
   </head>
   <body>
+    <div id="top"></div>
+    <!-- Outside the redrawn parts, so typing (and an input method's composition) survives the 5 s redraws. -->
+    <div class="search" id="searchbar" hidden>
+      <input id="q" type="search" placeholder="Search sessions: title, project, message, machine…" autocomplete="off" spellcheck="false" />
+      <kbd>/</kbd>
+    </div>
     <div id="app"><p class="muted">Loading…</p></div>
     <script type="module" src="./app.ts"></script>
   </body>

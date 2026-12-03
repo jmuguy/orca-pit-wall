@@ -313,7 +313,8 @@ export function buildSnapshot(
         terminalId,
         // Orca's own unread mark: a finished session already opened in Orca counts as seen.
         read: match?.activity ? match.activity.unread === false : false,
-        hostId: ws.host?.id ?? null
+        hostId: ws.host?.id ?? null,
+        agent: agent.agent ?? match?.agentType ?? null
       }
       if (isChatSession(terminalId) && row.state === 'done' && now - row.since > CHAT_DONE_MS) return
       if (row.state === 'working') {

@@ -11,6 +11,8 @@ import {
   groupWorktrees,
   kpiList,
   pruneSeen,
+  searchSessions,
+  searchTerms,
   seenKey,
   type HostCount,
   type KpiKey,
@@ -38,6 +40,12 @@ const STATE: Record<RowState, { tag: string; color: string; legend: string }> = 
 }
 
 const app = document.getElementById('app') as HTMLElement
+/** Header and tabs; the search box sits between them and the body and is never redrawn. */
+const top = document.getElementById('top') as HTMLElement
+const searchbar = document.getElementById('searchbar') as HTMLElement
+const q = document.getElementById('q') as HTMLInputElement
+/** What the search box holds; while it has words, the body is the sessions that match. */
+let query = ''
 let snap: Snapshot | null = null
 let seen: Seen = {}
 let tab: Tab = 'overview'
@@ -330,6 +338,32 @@ function office(o: View['offices'][number]): string {
   </div>`
 }
 
+/** Escapes text and marks the search words in it. */
+function hl(text: string): string {
+  const terms = searchTerms(query)
+  const lower = text.toLowerCase()
+  if (!terms.length || lower.length !== text.length) return esc(text)
+  const on = new Array<boolean>(text.length).fill(false)
+  for (const t of terms) {
+    for (let i = lower.indexOf(t); i >= 0; i = lower.indexOf(t, i + 1)) on.fill(true, i, i + t.length)
+  }
+  let out = ''
+  for (let i = 0; i < text.length; ) {
+    let j = i
+    while (j < text.length && on[j] === on[i]) j++
+    out += on[i] ? `<mark>${esc(text.slice(i, j))}</mark>` : esc(text.slice(i, j))
+    i = j
+  }
+  return out
+}
+
+/** A long line cut so the first search word in it shows, since the row shows one line. */
+function around(text: string): string {
+  const lower = text.toLowerCase()
+  const at = Math.min(...searchTerms(query).map((t) => lower.indexOf(t)).filter((i) => i >= 0))
+  return Number.isFinite(at) && at > 40 ? `…${text.slice(at - 20)}` : text
+}
+
 function item(a: AgentRow, isSeen = false): string {
   const s = STATE[a.state]
   const detail =
@@ -343,10 +377,10 @@ function item(a: AgentRow, isSeen = false): string {
   return `<button class="item${live(a.state, isSeen)}" style="--c:${s.color}" data-row="${rowId(a)}"${
     a.hostId ? ` title="${esc(remoteTitle(a.hostId).slice(3))}"` : ''
   }>
-    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${esc(a.title)}</span><span class="ago">${ago(a.since)}</span></div>
-    <div class="sub trunc">${hostDot(a.hostId)}${esc(where(a))}</div>
+    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${hl(a.title)}</span><span class="ago">${ago(a.since)}</span></div>
+    <div class="sub trunc">${hostDot(a.hostId)}${hl(where(a))}</div>
     ${prLine(a)}
-    ${detail ? `<div class="msg trunc">${esc(detail)}</div>` : ''}
+    ${detail ? `<div class="msg trunc">${hl(around(detail))}</div>` : ''}
   </button>`
 }
 
@@ -438,6 +472,22 @@ function overview(view: View): string {
     <p class="hint">Click a session → jump to its terminal. Finished ones you open move to “already seen”.</p>`
 }
 
+/** The body while the search box has words: every open session that matches, on every machine. */
+function searchResults(view: View): string {
+  const found = searchSessions(view, query, (a) => {
+    const pr = prByWorkspace.get(a.workspaceId)
+    return [hostName(a.hostId), pr ? `#${pr.number} ${pr.title}` : null]
+  })
+  const n = found.rows.length + found.seen.length
+  return `<h2><span>Sessions matching “${esc(query.trim())}”</span><span>${n}</span></h2>
+    ${
+      n
+        ? found.rows.map((a) => item(a)).join('') + found.seen.map((a) => item(a, true)).join('')
+        : `<div class="empty">No open session matches. Search looks at title, project, worktree, last message, current tool, agent, machine, state and PR.</div>`
+    }
+    <p class="hint">Esc clears the search. Click a session → jump to it, on any machine.</p>`
+}
+
 function sessions(view: View): string {
   return `
     ${list('Waiting on you', view.fresh, 'Nothing new. All seen or working.')}
@@ -520,7 +570,7 @@ function tabs(view: View): string {
 let pressing = false
 let redrawHeld = false
 
-app.addEventListener('pointerdown', () => {
+document.body.addEventListener('pointerdown', () => {
   pressing = true
 })
 for (const type of ['pointerup', 'pointercancel'] as const) {
@@ -545,11 +595,13 @@ function draw(): void {
   rows = new Map()
   prByWorkspace = new Map(snap ? snap.worktrees.flatMap((w) => (w.pr ? [[w.workspaceId, w.pr] as const] : [])) : [])
   if (!snap) {
+    top.innerHTML = header()
     app.innerHTML = error
-      ? `${header()}<div class="alert" style="--c:var(--c-blocked)">Could not read Orca: ${esc(error)}</div>`
-      : `${header()}<p class="muted">Loading…</p>`
+      ? `<div class="alert" style="--c:var(--c-blocked)">Could not read Orca: ${esc(error)}</div>`
+      : `<p class="muted">Loading…</p>`
     return
   }
+  searchbar.hidden = false
   const view = buildView(snap, seen)
   here = focusedWorkspace(snap, focus)
   hereSessions = [...snap.waiting, ...snap.working].filter((a) => a.workspaceId === here).length
@@ -559,8 +611,9 @@ function draw(): void {
       ? `<div class="alert" style="--c:var(--c-waiting)">Some details are missing: ${esc(snap.enrichmentError)}</div>`
       : ''
   ].join('')
-  const body =
-    tab === 'overview'
+  const body = searchTerms(query).length
+    ? searchResults(view)
+    : tab === 'overview'
       ? overview(view)
       : tab === 'sessions'
         ? sessions(view)
@@ -572,7 +625,8 @@ function draw(): void {
   const openDetails = !!app.querySelector('details[open]')
   // Every animation shares one clock, so a redraw continues them instead of restarting them.
   document.documentElement.style.setProperty('--phase', `-${Date.now() % ANIM_MS}ms`)
-  app.innerHTML = header() + tabs(view) + alerts + body
+  top.innerHTML = header() + tabs(view)
+  app.innerHTML = alerts + body
   if (openDetails) app.querySelector('details')?.setAttribute('open', '')
   window.scrollTo(0, y)
   layoutChart()
@@ -619,7 +673,7 @@ function drawWires(): void {
 
 // ---------- events ----------
 
-app.addEventListener('click', (event) => {
+document.body.addEventListener('click', (event) => {
   // The PR link sits inside the session's button: it opens the PR, not the terminal.
   const pr = (event.target as HTMLElement).closest<HTMLElement>('[data-pr]')
   if (pr?.dataset.pr) {
@@ -642,6 +696,8 @@ app.addEventListener('click', (event) => {
       setTimeout(() => box.classList.remove('flash'), 1200)
     }
   } else if (target.dataset.tab) {
+    // A tab shows that tab, so it ends a search that would hide it.
+    setQuery('')
     tab = target.dataset.tab as Tab
     window.scrollTo(0, 0)
     render()
@@ -650,6 +706,38 @@ app.addEventListener('click', (event) => {
     if (row) openRow(row)
   } else if (target.dataset.ws) {
     open(target.dataset.ws)
+  }
+})
+
+function setQuery(next: string): void {
+  if (q.value !== next) q.value = next
+  if (next === query) return
+  const was = searchTerms(query).length > 0
+  query = next
+  // Results start at the top; leaving them puts the tab back where it starts too.
+  if (was !== searchTerms(query).length > 0) window.scrollTo(0, 0)
+  render()
+}
+
+// An input method composes Chinese in steps: search the word once it is chosen, not each keystroke of it.
+q.addEventListener('input', (e) => {
+  if ((e as InputEvent).isComposing) return
+  setQuery(q.value)
+})
+q.addEventListener('compositionend', () => setQuery(q.value))
+q.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing) return
+  e.preventDefault()
+  if (q.value) setQuery('')
+  else q.blur()
+})
+// "/" or ⌘F / Ctrl+F jumps to the search box.
+document.addEventListener('keydown', (e) => {
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+  if ((e.key === '/' && !typing && !e.metaKey && !e.ctrlKey) || (e.key === 'f' && (e.metaKey || e.ctrlKey))) {
+    e.preventDefault()
+    q.focus()
+    q.select()
   }
 })
 

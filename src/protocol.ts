@@ -27,6 +27,8 @@ export type AgentRow = {
   read?: boolean
   /** The machine it runs on: a paired server's environment id, or null for this machine. */
   hostId?: string | null
+  /** Which agent runs it (claude, codex, …), for search; null when Orca does not say. */
+  agent?: string | null
 }
 
 export type PrInfo = {

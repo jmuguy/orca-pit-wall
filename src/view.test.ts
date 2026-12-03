@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { sampleSnapshot } from './fixtures'
 import type { AgentRow } from './protocol'
-import { buildView, groupPrs, groupWorktrees, KPI_KEYS, kpiList, pruneSeen, seenKey } from './view'
+import { buildView, groupPrs, groupWorktrees, KPI_KEYS, kpiList, pruneSeen, searchSessions, seenKey } from './view'
 
 const NOW = 2_000_000_000_000
 
@@ -44,6 +44,33 @@ test('each counter opens the rows it counts', () => {
     const n = l.kind === 'sessions' ? l.rows.length + l.seen.length : l.kind === 'projects' ? l.offices.length : l.worktrees.length
     assert.equal(n, view.kpis[k], `${k} lists as many rows as it counts`)
   }
+})
+
+test('search finds open sessions holding every word, in any field, any case', () => {
+  const snap = sampleSnapshot(NOW)
+  const done = snap.waiting[1]
+  const view = buildView(snap, { [seenKey(done)]: true })
+  const keys = (q: string, more?: Parameters<typeof searchSessions>[2]) => {
+    const r = searchSessions(view, q, more)
+    return [r.rows.map((a) => a.key), r.seen.map((a) => a.key)]
+  }
+  assert.deepEqual(keys(''), [[], []])
+  assert.deepEqual(keys('   '), [[], []])
+  // Title, project, worktree, last message and current tool all count.
+  assert.deepEqual(keys('PLATAFORMA'), [['a1'], []])
+  assert.deepEqual(keys('storefront'), [[], ['a2']])
+  assert.deepEqual(keys('app-banner'), [['a3'], []])
+  assert.deepEqual(keys('migraciones'), [['a1'], []])
+  assert.deepEqual(keys('pnpm'), [['a3'], []])
+  // Every word must match, not any.
+  assert.deepEqual(keys('api migraciones'), [['a1'], []])
+  assert.deepEqual(keys('api pnpm'), [[], []])
+  // The state and extra text from the panel (machine, PR) are searchable too.
+  assert.deepEqual(keys('working'), [['a3'], []])
+  // So does the agent that runs it.
+  snap.working[0].agent = 'codex'
+  assert.deepEqual(keys('codex'), [['a3'], []])
+  assert.deepEqual(keys('mac mini', (a) => [a.key === 'a3' ? 'Mac mini' : 'This Mac']), [['a3'], []])
 })
 
 test('a seen session that changes state is new again', () => {
