@@ -14,6 +14,13 @@ export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state
 export const isSeenRow = (a: AgentRow, seen: Seen): boolean =>
   canBeSeen(a) && (a.read === true || seen[seenKey(a)] === true)
 
+/**
+ * Seen, unless opened from the panel since you last changed tabs: those stay where you clicked them,
+ * so a click does not make the row vanish under the pointer.
+ */
+export const isSeenNow = (a: AgentRow, seen: Seen, opened: Seen = {}): boolean =>
+  isSeenRow(a, seen) && opened[seenKey(a)] !== true
+
 /** Order inside a project box: working, then waiting on you, then already seen; newest first in each. */
 function boxTier(a: AgentRow, isSeen: (a: AgentRow) => boolean): number {
   if (a.state === 'working') return 0
@@ -63,8 +70,8 @@ export type View = {
   kpis: { fresh: number; working: number; idle: number; sessions: number; projects: number; worktrees: number }
 }
 
-export function buildView(snap: Snapshot, seen: Seen): View {
-  const isSeen = (a: AgentRow) => isSeenRow(a, seen)
+export function buildView(snap: Snapshot, seen: Seen, opened: Seen = {}): View {
+  const isSeen = (a: AgentRow) => isSeenNow(a, seen, opened)
   const fresh = snap.waiting.filter((a) => !isSeen(a)).sort(byUrgency)
   const todo = fresh.filter((a) => a.state !== 'done' || snap.generatedAt - a.since < TODO_DONE_MS)
   const looked = snap.waiting.filter(isSeen)
@@ -159,7 +166,7 @@ export function searchSessions(
   const terms = searchTerms(query)
   if (!terms.length) return { rows: [], seen: [] }
   const hit = (a: AgentRow): boolean => {
-    const text = [a.title, a.project, a.workspace, a.lastMessage, a.activity, a.state, a.agent, ...more(a)]
+    const text = [a.title, a.project, a.workspace, a.message ?? a.lastMessage, a.activity, a.state, a.agent, ...more(a)]
       .filter(Boolean)
       .join('\n')
       .toLowerCase()

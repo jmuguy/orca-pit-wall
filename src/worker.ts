@@ -6,7 +6,7 @@
 // shown in this window by Orca's own desktop reveal (see revealHere), else in that server's window.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { buildSnapshot, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
+import { buildSnapshot, mergeSnapshots, screenText, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -289,6 +289,22 @@ export default function activate(orca: OrcaWorkerApi): void {
       return false
     }
   }
+
+  /** Reading a screen is a click away, never on a timer: one `orca terminal read --screen` per expand. */
+  orca.panels.handle('peek', async ({ workspaceId, terminalId }) => {
+    if (!terminalId?.startsWith('term_')) return { text: null }
+    const remote = parseRemote(workspaceId)
+    const args = ['terminal', 'read', '--terminal', terminalId, '--screen']
+    if (remote) args.push('--environment', remote.environment)
+    try {
+      const result = await runJson(workingBin ?? cliCandidates()[0], args)
+      const tail = result?.terminal?.tail
+      return { text: Array.isArray(tail) ? screenText(tail.filter((l: unknown): l is string => typeof l === 'string')) : null }
+    } catch (e) {
+      orca.log(`terminal read of ${terminalId}${remote ? ` on ${remote.environment}` : ''} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return { text: null }
+    }
+  })
 
   orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
     const remote = parseRemote(workspaceId)

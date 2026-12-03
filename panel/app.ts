@@ -7,7 +7,7 @@ import { short } from '../src/time'
 import {
   buildView,
   canBeSeen,
-  isSeenRow,
+  isSeenNow,
   groupWorktrees,
   kpiList,
   pruneSeen,
@@ -48,6 +48,34 @@ const q = document.getElementById('q') as HTMLInputElement
 let query = ''
 let snap: Snapshot | null = null
 let seen: Seen = {}
+/**
+ * Sessions opened from the panel since the last tab change. They are saved as seen, but stay where
+ * they were (dimmed, marked opened) so a click does not make the row vanish; a tab change moves them.
+ */
+let opened: Seen = {}
+/** Rows whose terminal screen is shown under them (▾), by row key. */
+const expanded = new Set<string>()
+/** The last screen read for an expanded row; `loading` until its first read answers. */
+const peeks = new Map<string, { text: string | null; loading: boolean }>()
+const peeking = new Set<string>()
+
+/** Reads what the session's terminal shows now, for its expanded row. */
+function peek(a: AgentRow): void {
+  if (peeking.has(a.key)) return
+  peeking.add(a.key)
+  if (!peeks.has(a.key)) peeks.set(a.key, { text: null, loading: true })
+  orca.plugin
+    .request('peek', { workspaceId: a.workspaceId, terminalId: a.terminalId })
+    .then(({ text }) => peeks.set(a.key, { text, loading: false }))
+    .catch(() => peeks.set(a.key, { text: peeks.get(a.key)?.text ?? null, loading: false }))
+    .finally(() => {
+      peeking.delete(a.key)
+      if (expanded.has(a.key)) render()
+    })
+}
+
+/** An expanded row can show its screen, or at least Orca's saved last message. */
+const canExpand = (a: AgentRow): boolean => !!a.terminalId?.startsWith('term_') || !!a.message
 let tab: Tab = 'overview'
 /** The counter whose list is open under the counters, if any. */
 let openKpi: KpiKey | null = null
@@ -84,6 +112,8 @@ async function refresh(): Promise<void> {
     error = null
     const pruned = pruneSeen(snap, seen)
     if (pruned) await saveSeen(pruned)
+    // Expanded rows follow their terminal while they stay open.
+    for (const a of [...snap.waiting, ...snap.working]) if (expanded.has(a.key)) peek(a)
   } catch (e) {
     error = e instanceof Error ? e.message : String(e)
   } finally {
@@ -111,6 +141,7 @@ async function saveSeen(next: Seen): Promise<void> {
 }
 
 function openRow(row: AgentRow): void {
+  if (canBeSeen(row)) opened = { ...opened, [seenKey(row)]: true }
   if (canBeSeen(row) && !seen[seenKey(row)]) {
     void saveSeen({ ...seen, [seenKey(row)]: true }).then(render)
   }
@@ -334,7 +365,7 @@ function office(o: View['offices'][number]): string {
       <div class="trunc"><b class="trunc">${esc(o.project)}</b><small>${parts.join(' · ')}</small></div>
     </div>
     ${hostCounts(o.hosts, 'sessions')}
-    ${o.sessions.map((a) => node(a, isSeenRow(a, seen))).join('')}
+    ${o.sessions.map((a) => node(a, isSeenNow(a, seen, opened))).join('')}
   </div>`
 }
 
@@ -374,14 +405,41 @@ function item(a: AgentRow, isSeen = false): string {
         : a.lastMessage
           ? `“${a.lastMessage}”`
           : null
-  return `<button class="item${live(a.state, isSeen)}" style="--c:${s.color}" data-row="${rowId(a)}"${
-    a.hostId ? ` title="${esc(remoteTitle(a.hostId).slice(3))}"` : ''
-  }>
-    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${hl(a.title)}</span><span class="ago">${ago(a.since)}</span></div>
+  const wasOpened = !isSeen && opened[seenKey(a)] === true
+  const full = canExpand(a) && expanded.has(a.key)
+  return `<button class="item${live(a.state, isSeen)}${wasOpened ? ' opened' : ''}${full ? ' expanded' : ''}" style="--c:${
+    s.color
+  }" data-row="${rowId(a)}"${a.hostId ? ` title="${esc(remoteTitle(a.hostId).slice(3))}"` : ''}>
+    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${hl(a.title)}</span>${
+      wasOpened ? '<span class="opened-mark">opened</span>' : ''
+    }<span class="ago">${ago(a.since)}</span>${
+      canExpand(a)
+        ? `<span class="expand" data-expand="${esc(a.key)}" title="${full ? 'Hide' : 'Show what its terminal shows, here'}">${
+            full ? '▴' : '▾'
+          }</span>`
+        : ''
+    }</div>
     <div class="sub trunc">${hostDot(a.hostId)}${hl(where(a))}</div>
     ${prLine(a)}
-    ${detail ? `<div class="msg trunc">${hl(around(detail))}</div>` : ''}
-  </button>`
+    ${detail && !full ? `<div class="msg trunc">${hl(around(detail))}</div>` : ''}
+  </button>${full ? fullView(a, s.color) : ''}`
+}
+
+/** Under an expanded row: its terminal screen, or Orca's saved last message when that cannot be read. */
+function fullView(a: AgentRow, color: string): string {
+  const p = peeks.get(a.key)
+  const body = p?.text
+    ? `<pre class="screen">${hl(p.text)}</pre>`
+    : p?.loading
+      ? `<div class="muted">Reading its terminal…</div>`
+      : a.message
+        ? `<div class="muted note">${
+            a.terminalId?.startsWith('term_')
+              ? 'Its terminal could not be read. The start of its last answer, as Orca keeps it:'
+              : 'A chat with no terminal to read: Orca keeps only the start of its last answer. Click the row to read it all.'
+          }</div><div class="said">${hl(a.message)}${a.message.length >= 199 ? '…' : ''}</div>`
+        : `<div class="muted">Its terminal could not be read.</div>`
+  return `<div class="full" style="--c:${color}">${body}</div>`
 }
 
 function list(title: string, items: AgentRow[], empty: string, isSeen = false): string {
@@ -475,7 +533,8 @@ function overview(view: View): string {
           } →</button>`
         : ''
     }
-    <p class="hint">Click a session → jump to its terminal. Finished ones you open move to “already seen”.</p>`
+    <p class="hint">Click a session → its terminal opens in the main pane. ▾ shows what its terminal shows, here.
+      Finished ones you open dim in place, then move to “already seen” when you change tabs.</p>`
 }
 
 /** The body while the search box has words: every open session that matches, on every machine. */
@@ -589,13 +648,26 @@ for (const type of ['pointerup', 'pointercancel'] as const) {
   })
 }
 
+/** Text selected in an expanded message: a redraw would drop the selection before you copy it. */
+function selecting(): boolean {
+  const sel = window.getSelection()
+  return !!sel && !sel.isCollapsed && !!sel.anchorNode?.parentElement?.closest('.full')
+}
+
 function render(): void {
-  if (pressing) {
+  if (pressing || selecting()) {
     redrawHeld = true
     return
   }
   draw()
 }
+
+document.addEventListener('selectionchange', () => {
+  if (redrawHeld && !pressing && !selecting()) {
+    redrawHeld = false
+    draw()
+  }
+})
 
 function draw(): void {
   rows = new Map()
@@ -608,7 +680,7 @@ function draw(): void {
     return
   }
   searchbar.hidden = false
-  const view = buildView(snap, seen)
+  const view = buildView(snap, seen, opened)
   here = focusedWorkspace(snap, focus)
   hereSessions = [...snap.waiting, ...snap.working].filter((a) => a.workspaceId === here).length
   const alerts = [
@@ -680,6 +752,18 @@ function drawWires(): void {
 // ---------- events ----------
 
 document.body.addEventListener('click', (event) => {
+  // The ▾ sits inside the session's button: it shows the message here, not the terminal.
+  const ex = (event.target as HTMLElement).closest<HTMLElement>('[data-expand]')
+  if (ex?.dataset.expand) {
+    const key = ex.dataset.expand
+    if (!expanded.delete(key)) {
+      expanded.add(key)
+      const row = rows.get(key)
+      if (row) peek(row)
+    }
+    render()
+    return
+  }
   // The PR link sits inside the session's button: it opens the PR, not the terminal.
   const pr = (event.target as HTMLElement).closest<HTMLElement>('[data-pr]')
   if (pr?.dataset.pr) {
@@ -704,6 +788,7 @@ document.body.addEventListener('click', (event) => {
   } else if (target.dataset.tab) {
     // A tab shows that tab, so it ends a search that would hide it.
     setQuery('')
+    opened = {}
     tab = target.dataset.tab as Tab
     window.scrollTo(0, 0)
     render()

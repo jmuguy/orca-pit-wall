@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, flatten, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
+import { buildSnapshot, flatten, readable, screenText, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
 
 const NOW = 1_000_000_000
 
@@ -110,6 +110,35 @@ test('works without the CLI: API data only', () => {
     [['Claude Code', null]]
   )
   assert.equal(snap.worktrees[0].pr, null)
+})
+
+test('readable keeps the whole answer with its line breaks, squeezing blank runs and cutting the very long', () => {
+  assert.equal(readable('Hecho.\r\n\n\n\n- uno  \n- dos\n'), 'Hecho.\n\n- uno\n- dos')
+  assert.equal(readable('  \n '), null)
+  assert.equal(readable(null), null)
+  const long = readable('a'.repeat(5000))
+  assert.equal(long?.length, 4000)
+  assert.ok(long?.endsWith('…'))
+  // A row carries both: one line for the list, the whole answer for when it is expanded.
+  const row = buildSnapshot(api, cli, NOW).waiting[0]
+  assert.equal(row.message, 'Hecho.')
+})
+
+test('screenText keeps what the agent said and cuts its input box and status lines', () => {
+  const rule = '─'.repeat(60)
+  assert.equal(
+    screenText(['', '⏺ Hecho. Los 6 checks pasan.  ', '', '✻ Worked for 3s', rule, '❯ ', rule, '  [Opus] 37%', '  ⏵⏵ bypass on', '']),
+    '⏺ Hecho. Los 6 checks pasan.\n\n✻ Worked for 3s'
+  )
+  // A rule high up in the answer (a table, a divider) is the agent's text, not its footer.
+  const long = [rule, ...Array.from({ length: 20 }, (_, i) => `línea ${i}`)]
+  assert.equal(screenText(long), long.join('\n'))
+  assert.equal(screenText(['', '  ', rule, '❯']), null)
+  // Codex: no rule, an input line a few rows from the bottom.
+  assert.equal(
+    screenText(['› Revisa el PR', '• Listo, sin cambios.', '  Worked for 18s', '› Ask Codex to do anything', '  GPT default · ~/app', '  ? for shortcuts', '']),
+    '› Revisa el PR\n• Listo, sin cambios.\n  Worked for 18s'
+  )
 })
 
 test('flatten keeps one readable line and cuts it', () => {

@@ -19,6 +19,8 @@ export type AgentRow = {
   title: string
   /** Last thing the agent said, flattened to one line and cut. */
   lastMessage: string | null
+  /** The agent's whole last answer, line breaks kept (capped): what the panel shows when a row is expanded. */
+  message?: string | null
   /** For working agents: the tool it is running now, e.g. "Bash · npm test". */
   activity: string | null
   /** Terminal to focus on click (`term_…`), or a chat session's `orca_session_id:…`; null when Orca no longer has one. */
@@ -79,6 +81,11 @@ declare module 'orca' {
     open: {
       input: { workspaceId: string; terminalId?: string | null }
       output: { ok: boolean }
+    }
+    /** What a session's terminal shows now, as text; null when it cannot be read. */
+    peek: {
+      input: { workspaceId: string; terminalId?: string | null }
+      output: { text: string | null }
     }
   }
 }

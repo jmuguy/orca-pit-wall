@@ -95,6 +95,39 @@ export function flatten(text: string | null | undefined, max = MESSAGE_MAX): str
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line
 }
 
+const FULL_MESSAGE_MAX = 4000
+
+/** The whole answer for reading in the panel: line breaks kept, blank runs squeezed, cut when very long. */
+export function readable(text: string | null | undefined, max = FULL_MESSAGE_MAX): string | null {
+  if (!text) return null
+  const out = text.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  if (!out) return null
+  return out.length > max ? `${out.slice(0, max - 1).trimEnd()}…` : out
+}
+
+/** How far up from the bottom an agent's input box and status lines can reach. */
+const SCREEN_FOOTER_ROWS = 12
+/** Codex draws no rule: its input line (`› …`) sits a few rows above the bottom, its hints under it. */
+const CODEX_FOOTER_ROWS = 4
+
+/**
+ * A terminal screen as text to read in the panel: the agent's input box and status lines at the
+ * bottom are cut (Claude Code draws them between full-width rules, Codex under a `› ` input line),
+ * then the blank rows around what is left.
+ */
+export function screenText(rows: readonly string[]): string | null {
+  const lines = rows.map((r) => r.replace(/\s+$/, ''))
+  const from = Math.max(0, lines.length - SCREEN_FOOTER_ROWS)
+  let end = lines.length
+  while (end > 0 && !lines[end - 1].trim()) end--
+  const rule = lines.findIndex((l, i) => i >= from && /^[─━]{20,}$/.test(l.trim()))
+  const input = lines.findIndex((l, i) => i >= end - CODEX_FOOTER_ROWS && /^\s*› /.test(l))
+  const cut = [rule, input].filter((i) => i >= 0)
+  const kept = cut.length ? lines.slice(0, Math.min(...cut)) : lines
+  const text = kept.join('\n').replace(/^\n+|\n+$/g, '')
+  return text.trim() ? text : null
+}
+
 function cliWorktreeFor(ws: ApiWorkspace, cli: CliWorktree[]): CliWorktree | undefined {
   if (ws.source) return ws.source
   // Git worktrees: the API id is `identity:<identity.key>`.
@@ -309,6 +342,7 @@ export function buildSnapshot(
         workspaceId: ws.id,
         title,
         lastMessage: flatten(match?.lastAssistantMessage),
+        message: readable(match?.lastAssistantMessage),
         activity: agent.state === 'working' && !stale && !settled ? activityOf(match) : null,
         terminalId,
         // Orca's own unread mark: a finished session already opened in Orca counts as seen.

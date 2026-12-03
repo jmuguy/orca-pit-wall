@@ -164,6 +164,19 @@
       .item .ago { font: 10px var(--mono); color: var(--muted); flex: none; }
       .item .sub, .item .msg { font-size: 11px; color: var(--muted); margin-top: 2px; }
       .item .msg { font-style: italic; }
+      .item.opened { opacity: .6; }
+      .item.opened .ic, .item.opened .ic * { animation: none; }
+      .item .opened-mark { font: 9px var(--mono); color: var(--muted); flex: none; text-transform: uppercase; letter-spacing: .06em; }
+      .item .expand { flex: none; width: 18px; height: 18px; margin: -2px -4px -2px 0; border-radius: 4px; display: grid;
+        place-items: center; color: var(--muted); font-size: 11px; cursor: pointer; }
+      .item .expand:hover { background: var(--line); color: var(--fg); }
+      .item.expanded { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+      .full { border: 1px solid var(--line); border-top: none; border-left: 3px solid var(--c); border-radius: 0 0 6px 6px;
+        background: var(--card); padding: 8px 10px; margin-bottom: 6px; font-size: 11.5px; line-height: 1.5;
+        user-select: text; cursor: text; }
+      .full .screen { margin: 0; font: 11px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+      .full .said { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .full .note { margin-bottom: 4px; font-size: 10.5px; }
       .tag { font: 600 8.5px var(--mono); letter-spacing: .06em; padding: 1px 5px; border-radius: 4px; flex: none;
         color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); }
       .empty { border: 1px dashed var(--line); border-radius: 6px; padding: 12px; text-align: center; color: var(--muted); }

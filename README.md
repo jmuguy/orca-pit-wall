@@ -46,7 +46,8 @@ Let's get back to work 🙂
 - 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.
 - 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** what needs you most, with its last message: permissions, then questions, then idle, then finished; newest first in each, and finished ones older than a day left to the Sessions tab.
-- 👀 **Put seen sessions aside:** finished ones you already opened stop counting as pending, until the agent moves again.
+- 📖 **Read it without leaving:** ▾ on a session shows what its terminal shows now, right under it, on any machine. A chat with no terminal shows the start of its last answer.
+- 👀 **Put seen sessions aside:** a finished one you open dims in place, marked opened, and moves to "already seen" when you change tabs; it stops counting as pending until the agent moves again.
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
 - 🌳 **Every worktree, by project:** branch, PR state, checks and how many agents wait or work there.
 - 🔀 **PRs that need you:** failing checks first, then running, ready for review and drafts.
@@ -126,6 +127,9 @@ With *Reduce motion* turned on in macOS, nothing moves.
   counts while Orca still lists it (`activity.listed` in `orca worktree ps`); a finished one
   stays for 2 hours, then lives on in Orca's sidebar under Done.
 - **Seen:** a finished session counts as seen once you open it here, or once Orca marks it read.
+- **▾ (read here):** one `orca terminal read --terminal <handle> --screen` per expand (with
+  `--environment` for a paired server), read again on each refresh while it stays open, never
+  for collapsed rows. Chats without a terminal handle fall back to the 200 characters Orca keeps.
 - **Paired servers:** the plugin API lists only this machine's workspaces, so Pit Wall reads
   each server from `orca environment list` with `orca worktree ps --environment <id> --json`.
   A project on several machines stays one box: each row gets a stripe in its machine's colour,

@@ -101,6 +101,30 @@ test('waiting on you goes by urgency, newest first; what to do now drops day-old
   assert.equal(view.kpis.fresh, 6)
 })
 
+test('a session opened from the panel stays where it was until you change tabs', () => {
+  const snap = sampleSnapshot(NOW)
+  const done = snap.waiting[1]
+  const key = seenKey(done)
+  // Clicked: saved as seen, and Orca marks it read once it is on screen.
+  done.read = true
+  const opened = buildView(snap, { [key]: true }, { [key]: true })
+  assert.deepEqual(opened.fresh.map((a) => a.key), ['a1', 'a2'])
+  assert.deepEqual(opened.todo.map((a) => a.key), ['a1', 'a2'])
+  assert.equal(opened.kpis.fresh, 2)
+  assert.deepEqual(opened.offices.find((o) => o.project === 'storefront')!.fresh, 1)
+  // After a tab change the panel forgets what it opened, and the row moves to "already seen".
+  const later = buildView(snap, { [key]: true })
+  assert.deepEqual(later.fresh.map((a) => a.key), ['a1'])
+  assert.deepEqual(later.looked.map((a) => a.key), ['a2'])
+})
+
+test('search reads the whole last message, not just the line the list shows', () => {
+  const snap = sampleSnapshot(NOW)
+  snap.waiting[0].message = 'Primera línea.\n\nY al final: zanahoria.'
+  const view = buildView(snap, {})
+  assert.deepEqual(searchSessions(view, 'zanahoria').rows.map((a) => a.key), ['a1'])
+})
+
 test('a seen session that changes state is new again', () => {
   const snap = sampleSnapshot(NOW)
   const done = snap.waiting[1]
