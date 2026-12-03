@@ -46,7 +46,7 @@ Let's get back to work 🙂
 - 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.
 - 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** what needs you most, with its last message: permissions, then questions, then idle, then finished; newest first in each, and finished ones older than a day left to the Sessions tab.
-- 📖 **Read it without leaving:** ▾ on a session shows what its terminal shows now, right under it, on any machine. A chat with no terminal shows the start of its last answer.
+- 📖 **Read it without leaving:** ▾ on a session shows what its terminal shows now, right under it, on any machine. On a chat it shows what the chat waits on you for (a permission, a question), then its last answer.
 - 👀 **Put seen sessions aside:** a finished one you open dims in place, marked opened, and moves to "already seen" when you change tabs; it stops counting as pending until the agent moves again.
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
 - 🌳 **Every worktree, by project:** branch, PR state, checks and how many agents wait or work there.
@@ -101,7 +101,8 @@ Each session's state reads from its icon:
 
 With *Reduce motion* turned on in macOS, nothing moves.
 
-- **Click a session** → focuses its terminal.
+- **Click a session** → focuses its terminal; a chat opens its own tab, where its permission and
+  question cards are. If Orca won't bring the chat forward, its workspace opens and the panel says so.
 - **Click a session's `#123`** → opens its PR on GitHub. Only sessions whose
   worktree has a PR show it.
 - **Click a worktree or a PR** → opens the worktree.
@@ -129,7 +130,8 @@ With *Reduce motion* turned on in macOS, nothing moves.
 - **Seen:** a finished session counts as seen once you open it here, or once Orca marks it read.
 - **▾ (read here):** one `orca terminal read --terminal <handle> --screen` per expand (with
   `--environment` for a paired server), read again on each refresh while it stays open, never
-  for collapsed rows. Chats without a terminal handle fall back to the 200 characters Orca keeps.
+  for collapsed rows. A chat is read with `orca agent read <id> --limit 20` instead: pending
+  approvals and questions first, then its last answer.
 - **Paired servers:** the plugin API lists only this machine's workspaces, so Pit Wall reads
   each server from `orca environment list` with `orca worktree ps --environment <id> --json`.
   A project on several machines stays one box: each row gets a stripe in its machine's colour,
@@ -140,7 +142,14 @@ With *Reduce motion* turned on in macOS, nothing moves.
   pane (`terminal.show`), and this machine's window reveals it (`terminal.reveal` on
   `runtime:<environment id>`). Those are Orca's internal CLI modules, so an Orca update may move
   them; the click then falls back to `orca terminal switch`, then `orca worktree activate`.
-  A row with no terminal (a worktree, a chat session) opens its worktree's first terminal.
+  A worktree row opens its worktree's first terminal.
+- **Opening a chat session:** a chat's tab is not a terminal, so `terminal.focus` can't show it, and
+  opening its workspace leaves whatever tab was in front (its permission card out of sight). A
+  bot's chat opens with `orca bot chats open <id> --bot <name> --focus`, the only way into a bot's
+  tab bar. Any other chat, here or on a paired server, is revealed by the pane `orca worktree ps`
+  gives it (`paneKey`: `structured-agent-session-<id>:<leaf>`) with the same `terminal.reveal` as
+  above. When neither works, the click opens its workspace (never another terminal of it) and the
+  panel says the chat has to be picked by hand.
 - **Idle:** the API sometimes still says "working" after a session was cut
   off without telling Orca (Esc, Ctrl-C, a half-finished exit). If
   `orca worktree ps` doesn't see that agent working, Pit Wall shows it as
@@ -158,7 +167,7 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca, run `orca worktree ps` and `orca environment list`, and reveal a paired server's session in this window when you click it |
+| `trusted-worker` | Its own Node process, to read Orca, run `orca worktree ps` and `orca environment list`, reveal a paired server's session or a chat's tab in this window when you click it, and read a chat (`orca agent read`) when you expand it |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
 | `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |

@@ -1,7 +1,7 @@
 // Pure logic: joins what the plugin API reports with what `orca worktree ps --json` adds
 // (PRs, session titles, last messages), and sorts it into the panel's sections.
 // No Orca calls here, so src/model.test.ts can feed it fixtures.
-import type { AgentRow, AgentState, HostInfo, PrInfo, Snapshot, WorktreeRow } from './protocol'
+import type { AgentRow, AgentState, ChatTarget, HostInfo, PrInfo, Snapshot, WorktreeRow } from './protocol'
 
 /** A paired Orca server (`orca environment list`); absent for this machine. */
 export type HostRef = { id: string; name: string }
@@ -52,12 +52,17 @@ export type CliWorktree = {
     checksSummary?: { passed?: number; total?: number } | null
   } | null
   lastActivityAt?: number | null
+  /** A bot's home folder: the bot's name. Its chats open in the bot's own tab bar. */
+  bot?: string | null
+  botHome?: boolean
   agents?: CliAgent[]
 }
 
 export type CliAgent = {
   /** `term_…` for a terminal pane, `orca_session_id:…` for a chat (structured) session. */
   address?: string
+  /** `<tab id>:<leaf id>`, the pane Orca shows it in; a chat's tab id is `structured-agent-session-<id>`. */
+  paneKey?: string | null
   agentType?: string | null
   state?: string
   stateStartedAt?: number
@@ -126,6 +131,34 @@ export function screenText(rows: readonly string[]): string | null {
   const kept = cut.length ? lines.slice(0, Math.min(...cut)) : lines
   const text = kept.join('\n').replace(/^\n+|\n+$/g, '')
   return text.trim() ? text : null
+}
+
+/** One entry of `orca agent read --json`: a message, a tool call, or an approval or question. */
+export type ReadEntry = { kind?: string; role?: string; text?: string; pending?: boolean }
+
+/**
+ * A chat session as text to read in the panel: what it is waiting on you for (a permission, a
+ * question), then its last answer. Null when there is nothing to show.
+ */
+export function chatText(entries: readonly ReadEntry[] | null | undefined): string | null {
+  if (!entries?.length) return null
+  const asks = entries
+    .filter((e) => (e.kind === 'approval' || e.kind === 'question') && e.pending === true)
+    .map((e) => `${e.kind === 'approval' ? '🔒 Needs your approval' : '? Asks you'}: ${(e.text ?? '').trim() || '(no text)'}`)
+  const last = [...entries].reverse().find((e) => e.kind === 'message' && e.role === 'assistant' && e.text?.trim())
+  const said = readable(last?.text)
+  const parts = [asks.length ? `${asks.join('\n')}\nOpen the chat to answer.` : null, said].filter((p): p is string => !!p)
+  return parts.length ? parts.join('\n\n') : null
+}
+
+/** The chat's place in Orca, from its `orca worktree ps` rows; null for a terminal session. */
+function chatTarget(terminalId: string, cw: CliWorktree | undefined, match: CliAgent | undefined): ChatTarget | null {
+  if (!isChatSession(terminalId) || !cw?.worktreeId) return null
+  return {
+    worktreeId: cw.worktreeId,
+    paneKey: match?.paneKey && match.paneKey.includes(':') ? match.paneKey : null,
+    bot: cw.botHome && cw.bot ? cw.bot : null
+  }
 }
 
 function cliWorktreeFor(ws: ApiWorkspace, cli: CliWorktree[]): CliWorktree | undefined {
@@ -348,7 +381,8 @@ export function buildSnapshot(
         // Orca's own unread mark: a finished session already opened in Orca counts as seen.
         read: match?.activity ? match.activity.unread === false : false,
         hostId: ws.host?.id ?? null,
-        agent: agent.agent ?? match?.agentType ?? null
+        agent: agent.agent ?? match?.agentType ?? null,
+        chat: chatTarget(terminalId, cw, match)
       }
       if (isChatSession(terminalId) && row.state === 'done' && now - row.since > CHAT_DONE_MS) return
       if (row.state === 'working') {

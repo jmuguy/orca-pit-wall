@@ -75,7 +75,8 @@ function peek(a: AgentRow): void {
 }
 
 /** An expanded row can show its screen, or at least Orca's saved last message. */
-const canExpand = (a: AgentRow): boolean => !!a.terminalId?.startsWith('term_') || !!a.message
+const canExpand = (a: AgentRow): boolean =>
+  !!a.terminalId?.startsWith('term_') || !!a.terminalId?.startsWith('orca_session_id:') || !!a.message
 let tab: Tab = 'overview'
 /** The counter whose list is open under the counters, if any. */
 let openKpi: KpiKey | null = null
@@ -115,7 +116,7 @@ async function refresh(): Promise<void> {
     // Expanded rows follow their terminal while they stay open.
     for (const a of [...snap.waiting, ...snap.working]) if (expanded.has(a.key)) peek(a)
   } catch (e) {
-    error = e instanceof Error ? e.message : String(e)
+    error = explain(e instanceof Error ? e.message : String(e))
   } finally {
     inFlight = false
     render()
@@ -140,27 +141,41 @@ async function saveSeen(next: Seen): Promise<void> {
   }
 }
 
+/**
+ * Errors that only mean Pit Wall+ itself must be switched on again, said as what to do. After its
+ * files change Orca can ask to approve it again, and until then every click does nothing.
+ */
+function explain(message: string): string {
+  if (/current consent|not enabled/i.test(message))
+    return 'Pit Wall+ needs your approval again (its files changed): run `orca plugin enable local.pit-wall --approve`, then reopen this panel.'
+  if (/panel session is no longer available/i.test(message))
+    return 'This panel lost its link to Orca: close Pit Wall+ and open it again.'
+  return message
+}
+
 function openRow(row: AgentRow): void {
   if (canBeSeen(row)) opened = { ...opened, [seenKey(row)]: true }
   if (canBeSeen(row) && !seen[seenKey(row)]) {
     void saveSeen({ ...seen, [seenKey(row)]: true }).then(render)
   }
   lastOpened = row.terminalId ?? null
-  open(row.workspaceId, row.terminalId)
+  open(row.workspaceId, row.terminalId, row.chat)
   render()
 }
 
-function open(workspaceId: string, terminalId?: string | null): void {
-  const input = terminalId ? { workspaceId, terminalId } : { workspaceId }
+function open(workspaceId: string, terminalId?: string | null, chat?: AgentRow['chat']): void {
+  const input = terminalId ? { workspaceId, terminalId, ...(chat ? { chat } : {}) } : { workspaceId }
   orca.plugin
     .request('open', input)
-    .then(({ ok }) => {
-      if (ok) return
-      error = 'Could not open it in this window: see Pit Wall+ in `orca plugin logs`.'
+    .then(({ ok, fallback }) => {
+      if (ok && !fallback) return
+      error = !ok
+        ? 'Could not open it in this window: see Pit Wall+ in `orca plugin logs`.'
+        : 'Opened its workspace, but Orca would not bring this chat to the front: pick its tab there to answer it.'
       render()
     })
     .catch((e: unknown) => {
-      error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
+      error = explain(`Could not open: ${e instanceof Error ? e.message : String(e)}`)
       render()
     })
 }
@@ -431,7 +446,7 @@ function fullView(a: AgentRow, color: string): string {
   const body = p?.text
     ? `<pre class="screen">${hl(p.text)}</pre>`
     : p?.loading
-      ? `<div class="muted">Reading its terminal…</div>`
+      ? `<div class="muted">${a.terminalId?.startsWith('orca_session_id:') ? 'Reading the chat…' : 'Reading its terminal…'}</div>`
       : a.message
         ? `<div class="muted note">${
             a.terminalId?.startsWith('term_')

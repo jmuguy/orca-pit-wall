@@ -2,12 +2,14 @@
 // for what the API does not expose (PRs, checks, session titles, last messages), runs
 // `orca worktree ps --json`. Paired Orca servers (`orca environment list`), which the API does
 // not list, are read with `orca worktree ps --environment <id> --json`. The only action it takes
-// is showing a workspace or terminal when the person clicks a row; one on a paired server is
+// is showing a workspace, terminal or chat when the person clicks a row; one on a paired server is
 // shown in this window by Orca's own desktop reveal (see revealHere), else in that server's window.
+// A chat (structured) session is brought forward by its pane (see openChat): a bot's chat through
+// `orca bot chats open --focus`, any other by the same desktop reveal.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { buildSnapshot, mergeSnapshots, screenText, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
-import type { Snapshot } from './protocol'
+import { buildSnapshot, chatText, mergeSnapshots, screenText, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
+import type { ChatTarget, Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
 
@@ -29,15 +31,23 @@ const LOCAL_NAME = 'This Mac'
 /** `PIT_WALL_ORCA_APP` overrides where Orca.app is (its node and its CLI modules). */
 const orcaApp = (): string => process.env.PIT_WALL_ORCA_APP ?? '/Applications/Orca.app'
 const REVEAL_TIMEOUT_MS = 15_000
+/** How a chat (structured) session is named where a terminal handle would be. */
+const CHAT_PREFIX = 'orca_session_id:'
+/** A chat session's Orca session id, from what the panel holds where a terminal handle would be; null for anything else. */
+const chatSession = (id: string | null | undefined): string | null =>
+  id?.startsWith(CHAT_PREFIX) ? id.slice(CHAT_PREFIX.length) || null : null
+/** Entries of a chat's history to read for ▾: enough to reach a pending approval and the last answer. */
+const CHAT_READ_LIMIT = 20
 
 /**
- * Shows a paired server's terminal in THIS machine's Orca window. Neither the plugin API nor a public
- * CLI command does it: `orca terminal switch --environment` asks the server's own window first and
- * falls back to this one only when the server has none (a headless server). This runs the same
- * fallback unconditionally, with the CLI modules Orca ships unpacked: the server says which
- * worktree/tab/pane the terminal is (`terminal.show`), this machine's desktop reveals it
- * (`terminal.reveal` on `runtime:<environment id>`). Internal modules: an Orca update may move
- * them, and then the click falls back to `orca terminal switch`.
+ * Shows a pane in THIS machine's Orca window: a paired server's terminal, or a chat session's tab on
+ * any machine. Neither the plugin API nor a public CLI command does it: `orca terminal switch
+ * --environment` asks the server's own window first and falls back to this one only when the server
+ * has none (a headless server), and nothing opens a chat by its pane. This uses the CLI modules Orca
+ * ships unpacked: for a terminal the server says which worktree/tab/pane it is (`terminal.show`); a
+ * chat brings its own (`PW_WT` and `PW_PANE`, `<tab id>:<leaf id>`). This machine's desktop then
+ * reveals it (`terminal.reveal`, on `runtime:<environment id>` for a paired server). Internal
+ * modules: an Orca update may move them, and then the click falls back to the public CLI.
  */
 const REVEAL_SCRIPT = `
 const OUT = process.env.PW_OUT
@@ -47,14 +57,20 @@ const { RuntimeClient } = require(OUT + '/cli/runtime/client.js')
 const { toRuntimeExecutionHostId } = require(OUT + '/shared/execution-host/execution-host.js')
 const { getDefaultUserDataPath } = require(OUT + '/cli/runtime/profile/metadata.js')
 ;(async () => {
-  const env = process.env.PW_ENV, handle = process.env.PW_TERMINAL
+  const env = process.env.PW_ENV || null, handle = process.env.PW_TERMINAL, pane = process.env.PW_PANE
   const ud = getDefaultUserDataPath()
-  const remote = new RuntimeClient(ud, 10000, null, env)
-  const { terminal } = (await remote.call('terminal.show', { terminal: handle })).result
+  let target
+  if (pane) {
+    const cut = pane.lastIndexOf(':')
+    target = { worktreeId: process.env.PW_WT, tabId: pane.slice(0, cut), leafId: pane.slice(cut + 1) }
+  } else {
+    const remote = new RuntimeClient(ud, 10000, null, env)
+    const { terminal } = (await remote.call('terminal.show', { terminal: handle })).result
+    target = { worktreeId: terminal.worktreeId, tabId: terminal.tabId, leafId: terminal.leafId }
+  }
   const desktop = new RuntimeClient(ud, 10000, null, null)
   const { reveal } = (await desktop.call('terminal.reveal', {
-    worktreeId: terminal.worktreeId, tabId: terminal.tabId, leafId: terminal.leafId,
-    executionHostId: toRuntimeExecutionHostId(env)
+    ...target, ...(env ? { executionHostId: toRuntimeExecutionHostId(env) } : {})
   })).result
   await store.closeAdmittedEnvironmentStore()
   process.stdout.write(JSON.stringify({ navigated: reveal.navigated !== false }))
@@ -70,14 +86,16 @@ function nodeCandidates(): { bin: string; env: Record<string, string> }[] {
   ]
 }
 
-function runReveal(bin: string, extra: Record<string, string>, environment: string, terminal: string): Promise<boolean> {
+/** What to reveal: a paired server's terminal, or a chat's pane (on a paired server when `PW_ENV` is set). */
+type RevealVars = { PW_ENV?: string; PW_TERMINAL?: string; PW_WT?: string; PW_PANE?: string }
+
+function runReveal(bin: string, extra: Record<string, string>, vars: RevealVars): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       ...extra,
       PW_OUT: `${orcaApp()}/Contents/Resources/app.asar.unpacked/out`,
-      PW_ENV: environment,
-      PW_TERMINAL: terminal
+      ...vars
     }
     if (!extra.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE
     execFile(bin, ['-e', REVEAL_SCRIPT], { timeout: REVEAL_TIMEOUT_MS, env: env as Record<string, string> }, (error, stdout, stderr) => {
@@ -237,11 +255,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return mergeSnapshots([local, ...far.parts], now, errors.length ? errors.join('; ') : null, hosts)
   })
 
-  /** This window shows a paired server's terminal; false when it could not. */
-  async function revealHere(environment: string, terminal: string): Promise<boolean> {
+  /** This window shows a paired server's terminal, or a chat's pane; false when it could not. */
+  async function revealHere(vars: RevealVars): Promise<boolean> {
     for (const { bin, env } of nodeCandidates()) {
       try {
-        return await runReveal(bin, env, environment, terminal)
+        return await runReveal(bin, env, vars)
       } catch (e) {
         orca.log(`reveal here with ${bin} failed: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -271,9 +289,14 @@ export default function activate(orca: OrcaWorkerApi): void {
    */
   async function openRemote(environment: string, selector: string, terminalId?: string | null): Promise<boolean> {
     const bin = workingBin ?? cliCandidates()[0]
-    const terminal = terminalId?.startsWith('term_') ? terminalId : await firstTerminal(environment, selector)
+    // A chat has no terminal of its own: any other terminal of its worktree would be the wrong pane.
+    const terminal = terminalId?.startsWith('term_')
+      ? terminalId
+      : chatSession(terminalId)
+        ? null
+        : await firstTerminal(environment, selector)
     if (terminal) {
-      if (await revealHere(environment, terminal)) return true
+      if (await revealHere({ PW_ENV: environment, PW_TERMINAL: terminal })) return true
       try {
         const result = await runJson(bin, ['terminal', 'switch', '--environment', environment, '--terminal', terminal])
         return result?.focus?.navigated !== false
@@ -292,6 +315,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** Reading a screen is a click away, never on a timer: one `orca terminal read --screen` per expand. */
   orca.panels.handle('peek', async ({ workspaceId, terminalId }) => {
+    const sessionId = chatSession(terminalId)
+    if (sessionId) return { text: await readChat(sessionId, parseRemote(workspaceId)?.environment) }
     if (!terminalId?.startsWith('term_')) return { text: null }
     const remote = parseRemote(workspaceId)
     const args = ['terminal', 'read', '--terminal', terminalId, '--screen']
@@ -306,8 +331,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
+  /** A chat's history through `orca agent read`: what it waits on you for, then its last answer. */
+  async function readChat(sessionId: string, environment?: string): Promise<string | null> {
+    const args = ['agent', 'read', sessionId, '--limit', String(CHAT_READ_LIMIT)]
+    if (environment) args.push('--environment', environment)
+    try {
+      const result = await runJson(workingBin ?? cliCandidates()[0], args)
+      return chatText(Array.isArray(result?.entries) ? result.entries : null)
+    } catch (e) {
+      orca.log(`agent read of ${sessionId}${environment ? ` on ${environment}` : ''} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    }
+  }
+
+  /**
+   * Brings a chat session's own tab to the front of this window. A bot's chat lives in the bot's tab
+   * bar, which only `orca bot chats open --focus` switches to (bots live on this machine); any other
+   * chat, here or on a paired server, is revealed by its pane. False when neither worked.
+   */
+  async function openChat(sessionId: string, chat: ChatTarget, environment?: string): Promise<boolean> {
+    if (chat.bot && !environment) {
+      try {
+        const result = await runJson(workingBin ?? cliCandidates()[0], [
+          'bot', 'chats', 'open', sessionId, '--bot', chat.bot, '--focus'
+        ])
+        if (result?.focused === true) return true
+      } catch (e) {
+        orca.log(`orca bot chats open ${sessionId} --bot ${chat.bot} failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    if (!chat.paneKey) return false
+    return revealHere({ PW_WT: chat.worktreeId, PW_PANE: chat.paneKey, ...(environment ? { PW_ENV: environment } : {}) })
+  }
+
+  orca.panels.handle('open', async ({ workspaceId, terminalId, chat }) => {
     const remote = parseRemote(workspaceId)
+    const sessionId = chatSession(terminalId)
+    if (sessionId) {
+      if (chat && (await openChat(sessionId, chat, remote?.environment))) return { ok: true }
+      // Its workspace at least; the panel says the chat itself has to be picked by hand.
+      if (remote) return { ok: await openRemote(remote.environment, remote.selector, terminalId), fallback: true }
+      await orca.host.call('workspace.open', { workspaceId })
+      return { ok: true, fallback: true }
+    }
     if (remote) return { ok: await openRemote(remote.environment, remote.selector, terminalId) }
     if (terminalId?.startsWith('term_')) {
       try {

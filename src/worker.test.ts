@@ -66,12 +66,39 @@ test('open falls back to the workspace when the terminal is gone', async () => {
   await worker.deactivate()
 })
 
-test('a chat session opens its workspace: it has no terminal to focus', async () => {
+test('a chat session that cannot be brought forward opens its workspace and says so', async () => {
   const host = mockHost({ results: { 'workspace.open': { opened: true } } })
   const worker = await mountWorker(main, { host })
-  await worker.request('open', { workspaceId: 'w1', terminalId: 'orca_session_id:abc' })
+  // No chat target: nothing to reveal it by.
+  assert.deepEqual(await worker.request('open', { workspaceId: 'w1', terminalId: 'orca_session_id:abc' }), {
+    ok: true,
+    fallback: true
+  })
+  // A target, but neither the bot's tab bar nor the reveal answer (no orca, no Orca.app here).
+  const chat = { worktreeId: 'folder:b', paneKey: 'structured-agent-session-abc:leaf', bot: 'PM' }
+  assert.deepEqual(await worker.request('open', { workspaceId: 'w2', terminalId: 'orca_session_id:abc', chat }), {
+    ok: true,
+    fallback: true
+  })
   assert.equal(host.callsOf('terminal.focus').length, 0)
-  assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'w1' }, { workspaceId: 'w2' }])
+  await worker.deactivate()
+})
+
+test('a paired server\'s chat never opens another terminal of its worktree', async () => {
+  const host = mockHost({ results: {} })
+  const worker = await mountWorker(main, { host })
+  const chat = { worktreeId: 'r::/w/a', paneKey: 'structured-agent-session-r1:leaf', bot: null }
+  const answer = await worker.request('open', { workspaceId: 'env:e1|identity:wt2:local:x', terminalId: 'orca_session_id:r1', chat })
+  assert.deepEqual(answer, { ok: false, fallback: true })
+  assert.equal(host.callsOf('workspace.open').length, 0)
+  await worker.deactivate()
+})
+
+test('peek on a chat reads nothing when orca cannot answer', async () => {
+  const host = mockHost({ results: {} })
+  const worker = await mountWorker(main, { host })
+  assert.deepEqual(await worker.request('peek', { workspaceId: 'w1', terminalId: 'orca_session_id:abc' }), { text: null })
   await worker.deactivate()
 })
 

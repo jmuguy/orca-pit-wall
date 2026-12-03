@@ -31,7 +31,15 @@ export type AgentRow = {
   hostId?: string | null
   /** Which agent runs it (claude, codex, …), for search; null when Orca does not say. */
   agent?: string | null
+  /** For a chat session: where Orca keeps its tab, so a click can bring that very chat to the front. */
+  chat?: ChatTarget | null
 }
+
+/**
+ * Where a chat (structured) session lives. `worktreeId` and `paneKey` are the ids of `orca worktree ps`
+ * (not the plugin API's workspace id); `bot` is set for a bot's chat, which opens in the bot's own tab bar.
+ */
+export type ChatTarget = { worktreeId: string; paneKey: string | null; bot: string | null }
 
 export type PrInfo = {
   number: number
@@ -79,10 +87,11 @@ declare module 'orca' {
     snapshot: { output: Snapshot }
     /** Shows a terminal (when given and still open) or else the workspace. */
     open: {
-      input: { workspaceId: string; terminalId?: string | null }
-      output: { ok: boolean }
+      input: { workspaceId: string; terminalId?: string | null; chat?: ChatTarget | null }
+      /** `fallback`: a chat session whose tab Orca would not bring forward; only its workspace opened. */
+      output: { ok: boolean; fallback?: boolean }
     }
-    /** What a session's terminal shows now, as text; null when it cannot be read. */
+    /** What a session's terminal shows now (a chat: what it waits on, then its last answer), as text; null when it cannot be read. */
     peek: {
       input: { workspaceId: string; terminalId?: string | null }
       output: { text: string | null }

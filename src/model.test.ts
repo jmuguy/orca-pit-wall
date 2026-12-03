@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, flatten, readable, screenText, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
+import { buildSnapshot, chatText, flatten, readable, screenText, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
 
 const NOW = 1_000_000_000
 
@@ -353,4 +353,75 @@ test('finished chat sessions leave the board after a while; finished terminals s
   ]
   const snap = buildSnapshot(ws, c, NOW)
   assert.deepEqual(snap.waiting.map((a) => a.terminalId), ['term_old', 'orca_session_id:recent'])
+})
+
+test('a chat session carries where Orca keeps its tab; a bot\'s chat also names its bot', () => {
+  const ws: ApiWorkspace[] = [
+    {
+      id: 'identity:wt2:local:feat',
+      kind: 'worktree',
+      name: 'feat',
+      project: 'shop',
+      branch: 'feat',
+      status: null,
+      agents: [
+        { terminalId: null, title: null, agent: 'codex', state: 'blocked', stateStartedAt: NOW - 10_000 },
+        { terminalId: 'term_1', title: 'Fix', agent: 'claude', state: 'waiting', stateStartedAt: NOW - 20_000 }
+      ]
+    },
+    {
+      id: 'folder:bot1',
+      kind: 'folder',
+      name: 'PM',
+      project: 'PM',
+      branch: null,
+      status: null,
+      agents: [{ terminalId: null, title: null, agent: 'codex', state: 'blocked', stateStartedAt: NOW - 30_000 }]
+    }
+  ]
+  const c: CliWorktree[] = [
+    {
+      worktreeId: 'repo::/w/feat',
+      identity: { key: 'wt2:local:feat' },
+      agents: [
+        { address: 'orca_session_id:s1', paneKey: 'structured-agent-session-s1:leaf1', state: 'blocked', stateStartedAt: NOW - 10_000 },
+        { address: 'term_1', paneKey: 'tab9:leaf9', state: 'waiting', stateStartedAt: NOW - 20_000 }
+      ]
+    },
+    {
+      worktreeId: 'folder:bot1',
+      displayName: 'PM',
+      bot: '产品经理',
+      botHome: true,
+      // No pane key: the click can still try the bot's own tab bar.
+      agents: [{ address: 'orca_session_id:s2', state: 'blocked', stateStartedAt: NOW - 30_000 }]
+    }
+  ]
+  const snap = buildSnapshot(ws, c, NOW)
+  assert.deepEqual(
+    snap.waiting.map((a) => [a.terminalId, a.chat ?? null]),
+    [
+      ['orca_session_id:s2', { worktreeId: 'folder:bot1', paneKey: null, bot: '产品经理' }],
+      ['term_1', null],
+      ['orca_session_id:s1', { worktreeId: 'repo::/w/feat', paneKey: 'structured-agent-session-s1:leaf1', bot: null }]
+    ]
+  )
+  // Without the CLI there is nothing to reveal the chat by.
+  assert.equal(buildSnapshot(ws, null, NOW).waiting.every((a) => !a.chat), true)
+})
+
+test('chatText puts what the chat waits on first, then its last answer', () => {
+  assert.equal(chatText(null), null)
+  assert.equal(chatText([{ kind: 'tool', role: undefined }]), null)
+  assert.equal(
+    chatText([
+      { kind: 'message', role: 'assistant', text: 'Old answer' },
+      { kind: 'approval', text: 'Run a command?', pending: false },
+      { kind: 'message', role: 'assistant', text: 'I need to run the migration.\n\n\n\nThen test.' },
+      { kind: 'approval', text: 'Run a command?', pending: true },
+      { kind: 'question', text: 'Which branch?', pending: true }
+    ]),
+    '🔒 Needs your approval: Run a command?\n? Asks you: Which branch?\nOpen the chat to answer.\n\nI need to run the migration.\n\nThen test.'
+  )
+  assert.equal(chatText([{ kind: 'message', role: 'assistant', text: 'Done.' }]), 'Done.')
 })
