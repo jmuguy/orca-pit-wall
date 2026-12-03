@@ -4,6 +4,9 @@ import * as main from './worker'
 // Keep the test away from the real `orca` CLI: enrichment fails and the API data still shows.
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.PIT_WALL_ORCA_BIN =
   '/nonexistent/orca'
+// …and away from Orca's own node, which would reveal a paired server's terminal for real.
+;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.PIT_WALL_ORCA_APP =
+  '/nonexistent/Orca.app'
 
 const workspaces = {
   workspaces: [
@@ -72,7 +75,7 @@ test('a chat session opens its workspace: it has no terminal to focus', async ()
   await worker.deactivate()
 })
 
-test('a paired server session is not opened in this window', async () => {
+test('a paired server session never goes through this machine\'s API, and says when nothing could show it', async () => {
   const host = mockHost({ results: {} })
   const worker = await mountWorker(main, { host })
   const answer = await worker.request('open', { workspaceId: 'env:e1|identity:wt2:local:x', terminalId: 'term_9' })

@@ -2,7 +2,8 @@
 // for what the API does not expose (PRs, checks, session titles, last messages), runs
 // `orca worktree ps --json`. Paired Orca servers (`orca environment list`), which the API does
 // not list, are read with `orca worktree ps --environment <id> --json`. The only action it takes
-// is showing a workspace or terminal when the person clicks a row.
+// is showing a workspace or terminal when the person clicks a row; one on a paired server is
+// shown in this window by Orca's own desktop reveal (see revealHere), else in that server's window.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import { buildSnapshot, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
@@ -25,6 +26,70 @@ const ENV_CACHE_MS = 60_000
 const REMOTE_PREFIX = 'env:'
 /** What the legend calls this machine. */
 const LOCAL_NAME = 'This Mac'
+/** `PIT_WALL_ORCA_APP` overrides where Orca.app is (its node and its CLI modules). */
+const orcaApp = (): string => process.env.PIT_WALL_ORCA_APP ?? '/Applications/Orca.app'
+const REVEAL_TIMEOUT_MS = 15_000
+
+/**
+ * Shows a paired server's terminal in THIS machine's Orca window. Neither the plugin API nor a public
+ * CLI command does it: `orca terminal switch --environment` asks the server's own window first and
+ * falls back to this one only when the server has none (a headless server). This runs the same
+ * fallback unconditionally, with the CLI modules Orca ships unpacked: the server says which
+ * worktree/tab/pane the terminal is (`terminal.show`), this machine's desktop reveals it
+ * (`terminal.reveal` on `runtime:<environment id>`). Internal modules: an Orca update may move
+ * them, and then the click falls back to `orca terminal switch`.
+ */
+const REVEAL_SCRIPT = `
+const OUT = process.env.PW_OUT
+const store = require(OUT + '/shared/remote-runtime/host-store/runtime-environment-store-execution.js')
+store.useInlineEnvironmentStoreForCli()
+const { RuntimeClient } = require(OUT + '/cli/runtime/client.js')
+const { toRuntimeExecutionHostId } = require(OUT + '/shared/execution-host/execution-host.js')
+const { getDefaultUserDataPath } = require(OUT + '/cli/runtime/profile/metadata.js')
+;(async () => {
+  const env = process.env.PW_ENV, handle = process.env.PW_TERMINAL
+  const ud = getDefaultUserDataPath()
+  const remote = new RuntimeClient(ud, 10000, null, env)
+  const { terminal } = (await remote.call('terminal.show', { terminal: handle })).result
+  const desktop = new RuntimeClient(ud, 10000, null, null)
+  const { reveal } = (await desktop.call('terminal.reveal', {
+    worktreeId: terminal.worktreeId, tabId: terminal.tabId, leafId: terminal.leafId,
+    executionHostId: toRuntimeExecutionHostId(env)
+  })).result
+  await store.closeAdmittedEnvironmentStore()
+  process.stdout.write(JSON.stringify({ navigated: reveal.navigated !== false }))
+  process.exit(0)
+})().catch((e) => { process.stderr.write(String(e && e.message || e)); process.exit(1) })
+`
+
+/** Orca's node: the packaged helper the orca launcher prefers, else Orca itself run as node. */
+function nodeCandidates(): { bin: string; env: Record<string, string> }[] {
+  return [
+    { bin: `${orcaApp()}/Contents/Helpers/Orca Agents.app/Contents/MacOS/Orca Agents`, env: {} },
+    { bin: `${orcaApp()}/Contents/MacOS/Orca`, env: { ELECTRON_RUN_AS_NODE: '1' } }
+  ]
+}
+
+function runReveal(bin: string, extra: Record<string, string>, environment: string, terminal: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...extra,
+      PW_OUT: `${orcaApp()}/Contents/Resources/app.asar.unpacked/out`,
+      PW_ENV: environment,
+      PW_TERMINAL: terminal
+    }
+    if (!extra.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE
+    execFile(bin, ['-e', REVEAL_SCRIPT], { timeout: REVEAL_TIMEOUT_MS, env: env as Record<string, string> }, (error, stdout, stderr) => {
+      if (error) return reject(new Error(String(stderr || error.message).slice(0, 300)))
+      try {
+        resolve(JSON.parse(stdout).navigated === true)
+      } catch (e) {
+        reject(e)
+      }
+    })
+  })
+}
 
 type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 
@@ -172,13 +237,62 @@ export default function activate(orca: OrcaWorkerApi): void {
     return mergeSnapshots([local, ...far.parts], now, errors.length ? errors.join('; ') : null, hosts)
   })
 
-  orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
-    if (parseRemote(workspaceId)) {
-      // Neither the plugin API nor the CLI can show a paired server's workspace in this window yet
-      // (`orca worktree activate --environment` answers ok but the window stays where it is).
-      orca.log(`cannot open ${workspaceId} from here: it lives on a paired Orca server`)
-      return { ok: false }
+  /** This window shows a paired server's terminal; false when it could not. */
+  async function revealHere(environment: string, terminal: string): Promise<boolean> {
+    for (const { bin, env } of nodeCandidates()) {
+      try {
+        return await runReveal(bin, env, environment, terminal)
+      } catch (e) {
+        orca.log(`reveal here with ${bin} failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
     }
+    return false
+  }
+
+  /** A terminal of a paired server's worktree, for a row that names none (a worktree, a chat session). */
+  async function firstTerminal(environment: string, selector: string): Promise<string | null> {
+    try {
+      const result = await runJson(workingBin ?? cliCandidates()[0], [
+        'terminal', 'list', '--environment', environment, '--worktree', selector
+      ])
+      const handle = (result?.terminals ?? []).map((t: { handle?: unknown }) => t?.handle).find(
+        (h: unknown): h is string => typeof h === 'string' && h.startsWith('term_')
+      )
+      return handle ?? null
+    } catch (e) {
+      orca.log(`terminal list on ${environment} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    }
+  }
+
+  /**
+   * A paired server's session or worktree: shown in this window when Orca lets us, else the public
+   * CLI asks Orca to show it (the server's own window, or this one when the server has none).
+   */
+  async function openRemote(environment: string, selector: string, terminalId?: string | null): Promise<boolean> {
+    const bin = workingBin ?? cliCandidates()[0]
+    const terminal = terminalId?.startsWith('term_') ? terminalId : await firstTerminal(environment, selector)
+    if (terminal) {
+      if (await revealHere(environment, terminal)) return true
+      try {
+        const result = await runJson(bin, ['terminal', 'switch', '--environment', environment, '--terminal', terminal])
+        return result?.focus?.navigated !== false
+      } catch (e) {
+        orca.log(`orca terminal switch on ${environment} failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    try {
+      await runJson(bin, ['worktree', 'activate', '--environment', environment, '--worktree', selector])
+      return true
+    } catch (e) {
+      orca.log(`orca worktree activate on ${environment} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return false
+    }
+  }
+
+  orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
+    const remote = parseRemote(workspaceId)
+    if (remote) return { ok: await openRemote(remote.environment, remote.selector, terminalId) }
     if (terminalId?.startsWith('term_')) {
       try {
         const { focused } = await orca.host.call('terminal.focus', { terminalId })

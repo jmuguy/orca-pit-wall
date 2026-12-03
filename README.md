@@ -40,8 +40,9 @@ Let's get back to work 🙂
 ## 🌟 Features
 
 - 🚦 **See every session's state:** permission, question, idle, done or working, each with its own icon and color. Only what needs you moves.
+- 🔢 **Counters that open:** click Waiting on you, Working, Idle, Sessions, Projects or Worktrees to list what it counts, right there.
 - 🗺 **Org chart:** you → projects → open sessions, with the projects that need you first.
-- 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour.
+- 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.
 - 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** the sessions that have waited on you the longest, with their last message.
 - 👀 **Put seen sessions aside:** finished ones you already opened stop counting as pending, until the agent moves again.
@@ -127,8 +128,14 @@ With *Reduce motion* turned on in macOS, nothing moves.
 - **Paired servers:** the plugin API lists only this machine's workspaces, so Pit Wall reads
   each server from `orca environment list` with `orca worktree ps --environment <id> --json`.
   A project on several machines stays one box: each row gets a stripe in its machine's colour,
-  and the box lists how many sessions run on each machine. A session on a server can't be shown
-  in this window yet: open it from Orca's sidebar.
+  and the box lists how many sessions run on each machine.
+- **Opening a server's session here:** the plugin API can't, and `orca terminal switch --environment`
+  moves the server's own window unless it has none. So a click runs, with Orca's own node, the
+  same steps Orca uses for a headless server: the server names the terminal's worktree, tab and
+  pane (`terminal.show`), and this machine's window reveals it (`terminal.reveal` on
+  `runtime:<environment id>`). Those are Orca's internal CLI modules, so an Orca update may move
+  them; the click then falls back to `orca terminal switch`, then `orca worktree activate`.
+  A row with no terminal (a worktree, a chat session) opens its worktree's first terminal.
 - **Idle:** the API sometimes still says "working" after a session was cut
   off without telling Orca (Esc, Ctrl-C, a half-finished exit). If
   `orca worktree ps` doesn't see that agent working, Pit Wall shows it as
@@ -146,7 +153,7 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` and `orca environment list` |
+| `trusted-worker` | Its own Node process, to read Orca, run `orca worktree ps` and `orca environment list`, and reveal a paired server's session in this window when you click it |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
 | `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |

@@ -9,9 +9,11 @@ import {
   canBeSeen,
   isSeenRow,
   groupWorktrees,
+  kpiList,
   pruneSeen,
   seenKey,
   type HostCount,
+  type KpiKey,
   type ProjectWorktrees,
   type PrRow,
   type Seen,
@@ -39,6 +41,10 @@ const app = document.getElementById('app') as HTMLElement
 let snap: Snapshot | null = null
 let seen: Seen = {}
 let tab: Tab = 'overview'
+/** The counter whose list is open under the counters, if any. */
+let openKpi: KpiKey | null = null
+/** Worktrees listed under the Worktrees counter before "see all". */
+const KPI_WORKTREES_SHOWN = 30
 let error: string | null = null
 let lastOk = 0
 /** What Orca says is focused now (`workspace.changed`); null when nothing is. */
@@ -107,10 +113,17 @@ function openRow(row: AgentRow): void {
 
 function open(workspaceId: string, terminalId?: string | null): void {
   const input = terminalId ? { workspaceId, terminalId } : { workspaceId }
-  orca.plugin.request('open', input).catch((e: unknown) => {
-    error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
-    render()
-  })
+  orca.plugin
+    .request('open', input)
+    .then(({ ok }) => {
+      if (ok) return
+      error = 'Could not open it in this window: see Pit Wall+ in `orca plugin logs`.'
+      render()
+    })
+    .catch((e: unknown) => {
+      error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
+      render()
+    })
 }
 
 /**
@@ -184,9 +197,8 @@ function hostCounts(hosts: HostCount[], noun: string): string {
 }
 const hostDot = (hostId: string | null | undefined): string =>
   manyHosts() ? `<span class="host-dot" style="--hc:${hostColor(hostId)}" title="${esc(hostName(hostId))}"></span>` : ''
-/** Sessions on a paired server can't be shown in this window yet: say so where the click lands. */
-const remoteTitle = (hostId: string | null | undefined): string =>
-  hostId ? ` · on ${hostName(hostId)}: open it from Orca's sidebar` : ''
+/** Sessions on a paired server open in this window too; the tooltip says which machine runs them. */
+const remoteTitle = (hostId: string | null | undefined): string => (hostId ? ` · on ${hostName(hostId)}` : '')
 function hostLegend(): string {
   if (!manyHosts()) return ''
   return `<div class="hosts">${(snap?.hosts ?? [])
@@ -243,9 +255,49 @@ function prLine(a: AgentRow): string {
     : `<span class="pr-line" title="${esc(pr.title)}">${label}</span>`
 }
 
-function kpi(label: string, value: number, color: string): string {
-  return `<div class="kpi${value ? '' : ' zero'}" style="--c:${color}">
-    <div class="label">${label}</div><div class="value">${value}</div></div>`
+function kpi(key: KpiKey, label: string, value: number, color: string): string {
+  const on = openKpi === key
+  return `<button class="kpi${value ? '' : ' zero'}${on ? ' on' : ''}" style="--c:${color}" data-kpi="${key}" aria-expanded="${on}"
+      title="${esc(on ? 'Hide the list' : `Show ${label.toLowerCase()} here`)}">
+    <div class="label">${label}<span class="caret">${on ? '▴' : '▾'}</span></div><div class="value">${value}</div></button>`
+}
+
+/** One project in the Projects counter's list: a click scrolls to its box in the org chart. */
+function projectRow(o: View['offices'][number]): string {
+  const color = o.fresh ? 'var(--c-waiting)' : o.working ? 'var(--c-working)' : 'var(--c-done)'
+  const parts = [
+    o.fresh ? `${o.fresh} waiting` : '',
+    o.working ? `${o.working} working` : '',
+    o.seen ? `${o.seen} seen` : ''
+  ].filter(Boolean)
+  return `<button class="item" style="--c:${color}" data-project="${esc(o.project)}" title="Show it in the org chart">
+    <div class="top"><span class="office-icon" style="--c:${color}">${initial(o.project)}</span><span class="title trunc">${esc(o.project)}</span><span class="ago">${o.sessions.length}</span></div>
+    <div class="sub trunc">${parts.join(' · ')}</div>
+    ${hostCounts(o.hosts, 'sessions')}
+  </button>`
+}
+
+/** The open counter's rows, in place under the counters. */
+function kpiDrawer(view: View, s: Snapshot): string {
+  if (!openKpi) return ''
+  const list = kpiList(view, s, openKpi)
+  let body: string
+  if (list.kind === 'sessions') {
+    body =
+      list.rows.length || list.seen.length
+        ? list.rows.map((a) => item(a)).join('') + list.seen.map((a) => item(a, true)).join('')
+        : `<div class="empty">None right now.</div>`
+  } else if (list.kind === 'projects') {
+    body = list.offices.length ? list.offices.map(projectRow).join('') : `<div class="empty">No open sessions.</div>`
+  } else {
+    const shown = list.worktrees.slice(0, KPI_WORKTREES_SHOWN)
+    body =
+      shown.map(worktree).join('') +
+      (list.worktrees.length > shown.length
+        ? `<button class="hint" data-tab="worktrees">See all ${list.worktrees.length} by project →</button>`
+        : '')
+  }
+  return `<div class="kpi-drawer">${body}</div>`
 }
 
 function node(a: AgentRow, isSeen: boolean): string {
@@ -268,7 +320,7 @@ function office(o: View['offices'][number]): string {
     o.working ? `${o.working} working` : '',
     o.seen ? `${o.seen} seen` : ''
   ].filter(Boolean)
-  return `<div class="office${o.fresh ? ' hot' : ''}" data-office${groupStyle(o.hosts)}>
+  return `<div class="office${o.fresh ? ' hot' : ''}" data-office="${esc(o.project)}"${groupStyle(o.hosts)}>
     <div class="office-head">
       <span class="office-icon" style="--c:${color}">${initial(o.project)}</span>
       <div class="trunc"><b class="trunc">${esc(o.project)}</b><small>${parts.join(' · ')}</small></div>
@@ -361,13 +413,14 @@ function overview(view: View): string {
     .join('')
   return `
     <div class="kpis">
-      ${kpi('Waiting on you', k.fresh, 'var(--c-waiting)')}
-      ${kpi('Working', k.working, 'var(--c-working)')}
-      ${kpi('Idle', k.idle, 'var(--c-idle)')}
-      ${kpi('Sessions', k.sessions, 'var(--c-done)')}
-      ${kpi('Projects', k.projects, 'var(--c-done)')}
-      ${kpi('Worktrees', k.worktrees, 'var(--muted)')}
+      ${kpi('fresh', 'Waiting on you', k.fresh, 'var(--c-waiting)')}
+      ${kpi('working', 'Working', k.working, 'var(--c-working)')}
+      ${kpi('idle', 'Idle', k.idle, 'var(--c-idle)')}
+      ${kpi('sessions', 'Sessions', k.sessions, 'var(--c-done)')}
+      ${kpi('projects', 'Projects', k.projects, 'var(--c-done)')}
+      ${kpi('worktrees', 'Worktrees', k.worktrees, 'var(--muted)')}
     </div>
+    ${kpiDrawer(view, snap!)}
     <div class="chart" id="chart">
       <svg class="wires" id="wires"></svg>
       <div class="me" id="me"><span class="badge">YOU</span>
@@ -573,9 +626,22 @@ app.addEventListener('click', (event) => {
     openPr(pr.dataset.pr)
     return
   }
-  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ws],[data-tab]')
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ws],[data-tab],[data-kpi],[data-project]')
   if (!target) return
-  if (target.dataset.tab) {
+  if (target.dataset.kpi) {
+    const key = target.dataset.kpi as KpiKey
+    openKpi = openKpi === key ? null : key
+    render()
+  } else if (target.dataset.project !== undefined) {
+    const box = Array.from(document.querySelectorAll<HTMLElement>('[data-office]')).find(
+      (el) => el.dataset.office === target.dataset.project
+    )
+    if (box) {
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box.classList.add('flash')
+      setTimeout(() => box.classList.remove('flash'), 1200)
+    }
+  } else if (target.dataset.tab) {
     tab = target.dataset.tab as Tab
     window.scrollTo(0, 0)
     render()

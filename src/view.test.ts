@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { sampleSnapshot } from './fixtures'
 import type { AgentRow } from './protocol'
-import { buildView, groupPrs, groupWorktrees, pruneSeen, seenKey } from './view'
+import { buildView, groupPrs, groupWorktrees, KPI_KEYS, kpiList, pruneSeen, seenKey } from './view'
 
 const NOW = 2_000_000_000_000
 
@@ -27,6 +27,23 @@ test('a seen finished session leaves "waiting on you"; a permission prompt never
   assert.equal(view.kpis.fresh, 1)
   const office = view.offices.find((o) => o.project === 'storefront')!
   assert.deepEqual([office.fresh, office.seen], [0, 1])
+})
+
+test('each counter opens the rows it counts', () => {
+  const snap = sampleSnapshot(NOW)
+  const done = snap.waiting[1]
+  const view = buildView(snap, { [seenKey(done)]: true })
+  const keys = (l: ReturnType<typeof kpiList>) =>
+    l.kind === 'sessions' ? [l.rows.map((a) => a.key), l.seen.map((a) => a.key)] : null
+  assert.deepEqual(keys(kpiList(view, snap, 'fresh')), [['a1'], []])
+  assert.deepEqual(keys(kpiList(view, snap, 'working')), [['a3'], []])
+  assert.deepEqual(keys(kpiList(view, snap, 'idle')), [[], []])
+  assert.deepEqual(keys(kpiList(view, snap, 'sessions')), [['a1', 'a3'], ['a2']])
+  for (const k of KPI_KEYS) {
+    const l = kpiList(view, snap, k)
+    const n = l.kind === 'sessions' ? l.rows.length + l.seen.length : l.kind === 'projects' ? l.offices.length : l.worktrees.length
+    assert.equal(n, view.kpis[k], `${k} lists as many rows as it counts`)
+  }
 })
 
 test('a seen session that changes state is new again', () => {

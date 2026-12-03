@@ -96,6 +96,36 @@ export function buildView(snap: Snapshot, seen: Seen): View {
   }
 }
 
+/** A counter at the top of the Overview; clicking one opens its list in place. */
+export type KpiKey = keyof View['kpis']
+
+export const KPI_KEYS: readonly KpiKey[] = ['fresh', 'working', 'idle', 'sessions', 'projects', 'worktrees']
+
+/** What a counter's list shows: the sessions it counts, or the project boxes, or the worktrees. */
+export type KpiList =
+  | { kind: 'sessions'; rows: AgentRow[]; seen: AgentRow[] }
+  | { kind: 'projects'; offices: Office[] }
+  | { kind: 'worktrees'; worktrees: WorktreeRow[] }
+
+/** The rows behind each counter, in the order the rest of the panel uses; their count is the counter's. */
+export function kpiList(view: View, snap: Snapshot, key: KpiKey): KpiList {
+  switch (key) {
+    case 'fresh':
+      return { kind: 'sessions', rows: view.fresh, seen: [] }
+    case 'working':
+      return { kind: 'sessions', rows: view.working, seen: [] }
+    case 'idle':
+      return { kind: 'sessions', rows: snap.waiting.filter((a) => a.state === 'idle'), seen: [] }
+    case 'sessions':
+      // Every open session: what needs you, then what works, then what you already saw.
+      return { kind: 'sessions', rows: [...view.fresh, ...view.working], seen: view.looked }
+    case 'projects':
+      return { kind: 'projects', offices: view.offices }
+    case 'worktrees':
+      return { kind: 'worktrees', worktrees: snap.worktrees }
+  }
+}
+
 /** Drops keys of sessions that moved or closed, so the record does not grow forever. */
 export function pruneSeen(snap: Snapshot, seen: Seen): Seen | null {
   const live = new Set(snap.waiting.map(seenKey))

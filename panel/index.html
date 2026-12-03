@@ -78,6 +78,16 @@
       .kpi .label { font: 9px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
       .kpi .value { font: 700 18px var(--mono); color: var(--c); margin-top: 2px; }
       .kpi.zero .value { color: var(--muted); }
+      /* A counter is a toggle: its list opens in place, under the counters. */
+      .kpi:hover { background: var(--hover); }
+      .kpi.on { border-color: color-mix(in srgb, var(--c) 60%, var(--line)); background: color-mix(in srgb, var(--c) 9%, var(--card)); }
+      .kpi .label { display: flex; justify-content: space-between; gap: 4px; }
+      .kpi .caret { opacity: .5; }
+      .kpi.on .caret, .kpi:hover .caret { opacity: 1; }
+      .kpi-drawer { margin-top: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+      .kpi-drawer > .item:last-child, .kpi-drawer > .wt:last-child { margin-bottom: 0; }
+      .kpi-drawer .office-icon { width: 16px; height: 16px; }
+      .office.flash { outline: 2px solid var(--c-me); outline-offset: 2px; transition: outline-color .3s; }
 
       /* Org chart */
       .chart { position: relative; margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius);
