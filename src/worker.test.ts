@@ -111,3 +111,21 @@ test('a paired server session never goes through this machine\'s API, and says w
   assert.equal(host.callsOf('workspace.open').length, 0)
   await worker.deactivate()
 })
+
+test('bot items are left out, with the reason, when orca cannot list them', async () => {
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents } })
+  const worker = await mountWorker(main, { host })
+  const snap = await worker.request('snapshot', undefined)
+  assert.deepEqual(snap.asks, [])
+  assert.equal(typeof snap.asksError, 'string')
+  await worker.deactivate()
+})
+
+test('opening a bot needs its chat, and says when Orca would not open it', async () => {
+  const host = mockHost({ results: {} })
+  const worker = await mountWorker(main, { host })
+  assert.deepEqual(await worker.request('openBot', { bot: 'PM', chatId: null }), { ok: false })
+  assert.deepEqual(await worker.request('openBot', { bot: 'PM', chatId: 'c1' }), { ok: false })
+  assert.equal(host.callsOf('workspace.open').length, 0)
+  await worker.deactivate()
+})

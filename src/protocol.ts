@@ -67,6 +67,35 @@ export type WorktreeRow = {
   hostId?: string | null
 }
 
+/** One choice a bot asks you to make on an item, with its quick replies as Orca shows them. */
+export type AskDecision = {
+  question: string
+  replies: { label: string; detail: string | null; recommended: boolean }[]
+  /** Several replies can be picked together. */
+  multi: boolean
+}
+
+/**
+ * A bot's item that is waiting on you ("Needs you" in Orca's bot panel and phone app). Orca lets only
+ * you answer it, in Orca itself: the panel shows it and opens its bot, it cannot answer it.
+ */
+export type BotAsk = {
+  key: string
+  bot: string
+  /** The item's number, `#128` in Orca. */
+  number: number
+  title: string
+  /** The question's first line, as Orca's list shows it; null when the bot asked without a question. */
+  gist: string | null
+  /** The whole question (markdown as the bot wrote it, capped); null when there is none. */
+  text: string | null
+  decisions: AskDecision[]
+  /** The bot chat the item belongs to, opened on click; null when Orca does not say. */
+  chatId: string | null
+  /** Since when it has waited on you (ms epoch). */
+  since: number
+}
+
 /** A machine Pit Wall reads: this one (`id: null`) and each paired Orca server, in a fixed order. */
 export type HostInfo = { id: string | null; name: string }
 
@@ -79,6 +108,10 @@ export type Snapshot = {
   enrichmentError: string | null
   /** Every machine read, this one first; the panel gives each its colour from this order. */
   hosts?: HostInfo[]
+  /** Bot items waiting on you (bots live on this machine), oldest first. */
+  asks?: BotAsk[]
+  /** Set when some bot's items could not be read. */
+  asksError?: string | null
 }
 
 declare module 'orca' {
@@ -90,6 +123,11 @@ declare module 'orca' {
       input: { workspaceId: string; terminalId?: string | null; chat?: ChatTarget | null }
       /** `fallback`: a chat session whose tab Orca would not bring forward; only its workspace opened. */
       output: { ok: boolean; fallback?: boolean }
+    }
+    /** Brings a bot's chat to the front, where its items are answered; false when Orca would not. */
+    openBot: {
+      input: { bot: string; chatId: string | null }
+      output: { ok: boolean }
     }
     /** What a session's terminal shows now (a chat: what it waits on, then its last answer), as text; null when it cannot be read. */
     peek: {

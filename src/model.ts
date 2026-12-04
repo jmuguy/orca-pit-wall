@@ -1,7 +1,7 @@
 // Pure logic: joins what the plugin API reports with what `orca worktree ps --json` adds
 // (PRs, session titles, last messages), and sorts it into the panel's sections.
 // No Orca calls here, so src/model.test.ts can feed it fixtures.
-import type { AgentRow, AgentState, ChatTarget, HostInfo, PrInfo, Snapshot, WorktreeRow } from './protocol'
+import type { AgentRow, AgentState, AskDecision, BotAsk, ChatTarget, HostInfo, PrInfo, Snapshot, WorktreeRow } from './protocol'
 
 /** A paired Orca server (`orca environment list`); absent for this machine. */
 export type HostRef = { id: string; name: string }
@@ -411,3 +411,54 @@ export function buildSnapshot(
 
   return sortSnapshot({ generatedAt: now, waiting, working, worktrees, enrichmentError })
 }
+
+/** One item of `orca bot item list --json`, as far as the panel reads it. */
+export type CliItem = {
+  uid?: string
+  number?: number
+  title?: string
+  status?: string
+  chat?: { id?: string | null } | null
+  question?: {
+    text?: string | null
+    gist?: string | null
+    decisions?: { question?: string; replies?: { label?: string; detail?: string | null; recommended?: boolean }[]; multi?: boolean }[] | null
+  } | null
+  lastActivityAt?: number
+  updatedAt?: number
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+
+/** A bot's items that wait on you, from `orca bot item list --status needs_you`; anything else is left out. */
+export function botAsks(bot: string, items: readonly CliItem[] | null | undefined): BotAsk[] {
+  return (items ?? []).flatMap((it): BotAsk[] => {
+    if (it?.status !== 'needs_you' || typeof it.number !== 'number') return []
+    const q = it.question ?? null
+    const decisions: AskDecision[] = (q?.decisions ?? []).flatMap((d) => {
+      const question = str(d?.question)
+      if (!question) return []
+      const replies = (d.replies ?? []).flatMap((r) => {
+        const label = str(r?.label)
+        return label ? [{ label, detail: str(r.detail), recommended: r.recommended === true }] : []
+      })
+      return [{ question, replies, multi: d.multi === true }]
+    })
+    return [
+      {
+        key: `ask:${it.uid ?? `${bot}#${it.number}`}`,
+        bot,
+        number: it.number,
+        title: str(it.title) ?? `#${it.number}`,
+        gist: flatten(q?.gist ?? q?.text ?? null),
+        text: readable(q?.text ?? null),
+        decisions,
+        chatId: str(it.chat?.id),
+        since: it.lastActivityAt ?? it.updatedAt ?? 0
+      }
+    ]
+  })
+}
+
+/** Every bot's asks in one list, the one waiting longest first. */
+export const sortAsks = (asks: BotAsk[]): BotAsk[] => [...asks].sort((a, b) => a.since - b.since || a.number - b.number)

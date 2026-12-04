@@ -6,10 +6,13 @@
 // shown in this window by Orca's own desktop reveal (see revealHere), else in that server's window.
 // A chat (structured) session is brought forward by its pane (see openChat): a bot's chat through
 // `orca bot chats open --focus`, any other by the same desktop reveal.
+// Bot items waiting on you are read with `orca bot item list --status needs_you`, one bot at a time
+// (`orca bot list`), every ASK_CACHE_MS. Answering them is not possible from here: Orca takes an
+// item's answer only from its own window or phone app, and turns away every CLI caller.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { buildSnapshot, chatText, mergeSnapshots, screenText, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
-import type { ChatTarget, Snapshot } from './protocol'
+import { botAsks, buildSnapshot, chatText, mergeSnapshots, screenText, sortAsks, workspacesFromCli, type ApiWorkspace, type CliItem, type CliWorktree, type HostRef } from './model'
+import type { BotAsk, ChatTarget, Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
 
@@ -38,6 +41,8 @@ const chatSession = (id: string | null | undefined): string | null =>
   id?.startsWith(CHAT_PREFIX) ? id.slice(CHAT_PREFIX.length) || null : null
 /** Entries of a chat's history to read for ▾: enough to reach a pending approval and the last answer. */
 const CHAT_READ_LIMIT = 20
+/** Bot items change on a person's or a bot's pace: their list is read again after this. */
+const ASK_CACHE_MS = 30_000
 
 /**
  * Shows a pane in THIS machine's Orca window: a paired server's terminal, or a chat session's tab on
@@ -246,13 +251,72 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }
 
+  type AskResult = { asks: BotAsk[]; error: string | null }
+  let askCache: { at: number; result: AskResult } | null = null
+  let askInFlight: Promise<AskResult> | null = null
+
+  /** Every bot's items that wait on you; a bot whose items cannot be read only adds an error. */
+  async function readAsks(): Promise<AskResult> {
+    const bin = workingBin ?? cliCandidates()[0]
+    let names: string[]
+    try {
+      const result = await runJson(bin, ['bot', 'list'])
+      names = (result?.bots ?? []).map((b: { name?: unknown }) => b?.name).filter((n: unknown): n is string => typeof n === 'string' && !!n)
+    } catch (e) {
+      const error = `bots: ${e instanceof Error ? e.message : String(e)}`
+      orca.log(`orca bot list failed: ${error}`)
+      return { asks: [], error }
+    }
+    const errors: string[] = []
+    const lists = await mapLimit(names, AGENT_CALLS_IN_PARALLEL, async (bot) => {
+      try {
+        const result = await runJson(bin, ['bot', 'item', 'list', '--bot', bot, '--status', 'needs_you'])
+        return botAsks(bot, Array.isArray(result?.items) ? (result.items as CliItem[]) : [])
+      } catch (e) {
+        errors.push(`${bot}: ${e instanceof Error ? e.message : String(e)}`)
+        return []
+      }
+    })
+    if (errors.length) orca.log(`orca bot item list failed for ${errors.join('; ')}`)
+    return { asks: sortAsks(lists.flat()), error: errors.length ? `bot items of ${errors.join('; ')}` : null }
+  }
+
+  async function asks(): Promise<AskResult> {
+    if (askCache && Date.now() - askCache.at < ASK_CACHE_MS) return askCache.result
+    askInFlight ??= readAsks().finally(() => (askInFlight = null))
+    const result = await askInFlight
+    askCache = { at: Date.now(), result }
+    return result
+  }
+
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment, far] = await Promise.all([workspaces(), cli(), remotes()])
+    const [ws, enrichment, far, waitingOnYou] = await Promise.all([workspaces(), cli(), remotes(), asks()])
     const now = Date.now()
     const local = buildSnapshot(ws, enrichment.worktrees, now, enrichment.error)
     const errors = [enrichment.error, ...far.errors].filter((e): e is string => !!e)
     const hosts = [{ id: null, name: LOCAL_NAME }, ...far.hosts]
-    return mergeSnapshots([local, ...far.parts], now, errors.length ? errors.join('; ') : null, hosts)
+    return {
+      ...mergeSnapshots([local, ...far.parts], now, errors.length ? errors.join('; ') : null, hosts),
+      asks: waitingOnYou.asks,
+      asksError: waitingOnYou.error
+    }
+  })
+
+  /**
+   * A bot's item is answered in Orca, on the bot's own page: its chat brings that page to the front
+   * (`orca bot chats open --focus`), the item's own chat when it has one. The next read of the items
+   * comes soon after, so an item answered there leaves the panel quickly.
+   */
+  orca.panels.handle('openBot', async ({ bot, chatId }) => {
+    askCache = askCache && { ...askCache, at: Math.min(askCache.at, Date.now() - ASK_CACHE_MS + 5000) }
+    if (!chatId) return { ok: false }
+    try {
+      const result = await runJson(workingBin ?? cliCandidates()[0], ['bot', 'chats', 'open', chatId, '--bot', bot, '--focus'])
+      return { ok: result?.focused === true }
+    } catch (e) {
+      orca.log(`orca bot chats open ${chatId} --bot ${bot} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return { ok: false }
+    }
   })
 
   /** This window shows a paired server's terminal, or a chat's pane; false when it could not. */

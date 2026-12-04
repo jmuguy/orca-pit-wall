@@ -2,7 +2,7 @@
 // who is waiting on you, and every worktree. It reads everything from the plugin's worker.
 import '../src/protocol'
 import type { FrameEvents } from 'orca/frame'
-import type { AgentRow, PrInfo, RowState, Snapshot, WorktreeRow } from '../src/protocol'
+import type { AgentRow, BotAsk, PrInfo, RowState, Snapshot, WorktreeRow } from '../src/protocol'
 import { short } from '../src/time'
 import {
   buildView,
@@ -83,6 +83,8 @@ let openKpi: KpiKey | null = null
 /** Worktrees listed under the Worktrees counter before "see all". */
 const KPI_WORKTREES_SHOWN = 30
 let error: string | null = null
+/** What a click on a bot's item did and where to answer it; cleared by the next tab change. */
+let notice: string | null = null
 let lastOk = 0
 /** What Orca says is focused now (`workspace.changed`); null when nothing is. */
 type Focus = FrameEvents['workspace.changed']['context']
@@ -98,6 +100,8 @@ let lastOpened: string | null = null
 let hereSessions = 0
 /** Rows by id, for clicks: the DOM only carries the id. */
 let rows = new Map<string, AgentRow>()
+/** Bot items by key, for clicks, like `rows`. */
+let askRows = new Map<string, BotAsk>()
 /** Each worktree's PR, so a session can show the one where it works. Rebuilt on every draw. */
 let prByWorkspace = new Map<string, PrInfo>()
 
@@ -176,6 +180,29 @@ function open(workspaceId: string, terminalId?: string | null, chat?: AgentRow['
     })
     .catch((e: unknown) => {
       error = explain(`Could not open: ${e instanceof Error ? e.message : String(e)}`)
+      render()
+    })
+}
+
+/**
+ * Opens the bot an item belongs to, at the item's chat. Orca takes the answer only in its own
+ * window or phone app, so the panel says where it is.
+ */
+function openAsk(a: BotAsk): void {
+  error = null
+  notice = `Opening ${a.bot}…`
+  render()
+  orca.plugin
+    .request('openBot', { bot: a.bot, chatId: a.chatId })
+    .then(({ ok }) => {
+      notice = ok
+        ? `${a.bot} is open in Orca: answer #${a.number} in the right sidebar, Home → Needs you.`
+        : `Orca would not open ${a.bot} from here: in Orca's sidebar, under Bots, open ${a.bot} and answer #${a.number} under Needs you.`
+      render()
+    })
+    .catch((e: unknown) => {
+      notice = null
+      error = explain(`Could not open ${a.bot}: ${e instanceof Error ? e.message : String(e)}`)
       render()
     })
 }
@@ -457,6 +484,52 @@ function fullView(a: AgentRow, color: string): string {
   return `<div class="full" style="--c:${color}">${body}</div>`
 }
 
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** A bot's item waiting on you: who asks, what about, the question's first line. */
+function askItem(a: BotAsk): string {
+  askRows.set(a.key, a)
+  const full = expanded.has(a.key)
+  const color = 'var(--c-waiting)'
+  const n = a.decisions.length
+  return `<button class="item s-waiting${full ? ' expanded' : ''}" style="--c:${color}" data-ask="${esc(a.key)}"
+      title="${esc(`Open ${a.bot} in Orca to answer #${a.number}`)}">
+    <div class="top">${icon('waiting')}<span class="tag">DECIDE</span><span class="title trunc">${esc(`#${a.number} ${a.title}`)}</span><span class="ago">${ago(a.since)}</span><span class="expand" data-expand="${esc(a.key)}" title="${full ? 'Hide' : 'Read the whole question here'}">${full ? '▴' : '▾'}</span></div>
+    <div class="sub trunc">${esc(a.bot)}${n ? ` · ${plural(n, 'question')}` : ''}</div>
+    ${a.gist && !full ? `<div class="msg trunc">${esc(a.gist)}</div>` : ''}
+  </button>${full ? askView(a, color) : ''}`
+}
+
+/** Under an expanded item: the whole question, its choices when the text does not already list them, and where to answer. */
+function askView(a: BotAsk, color: string): string {
+  const listed = !!a.text && a.decisions.every((d) => a.text!.includes(d.question))
+  const choices =
+    a.decisions.length && !listed
+      ? `<ol class="decisions">${a.decisions
+          .map(
+            (d) => `<li>${esc(d.question)}${d.multi ? ' <span class="muted">(pick any)</span>' : ''}${
+              d.replies.length
+                ? `<ul>${d.replies
+                    .map((r) => `<li${r.recommended ? ' class="rec"' : ''}>${esc(r.label)}${r.recommended ? ' ★' : ''}${r.detail ? ` <span class="muted">· ${esc(r.detail)}</span>` : ''}</li>`)
+                    .join('')}</ul>`
+                : ''
+            }</li>`
+          )
+          .join('')}</ol>`
+      : ''
+  const body = a.text ? `<div class="said">${esc(a.text)}</div>` : a.decisions.length ? '' : `<div class="muted">${esc(a.bot)} marked it as needing you without a question.</div>`
+  return `<div class="full" style="--c:${color}">${body}${choices}
+    <div class="how">Orca takes the answer only in its own window or phone app. Click the item above to open ${esc(a.bot)}, then answer #${a.number} in Orca's right sidebar, Home → Needs you.</div></div>`
+}
+
+/** Bot items waiting on you, above everything else: they wait until you answer them in Orca. */
+function asksSection(s: Snapshot): string {
+  const asks = s.asks ?? []
+  const failed = s.asksError ? `<div class="muted note">Some bot items could not be read: ${esc(s.asksError)}</div>` : ''
+  if (!asks.length) return failed
+  return `<h2><span>Bots need your decision</span><span>${asks.length}</span></h2>${asks.map(askItem).join('')}${failed}`
+}
+
 function list(title: string, items: AgentRow[], empty: string, isSeen = false): string {
   return `<h2><span>${title}</span><span>${items.length}</span></h2>
     ${items.length ? items.map((a) => item(a, isSeen)).join('') : `<div class="empty">${empty}</div>`}`
@@ -519,6 +592,7 @@ function overview(view: View): string {
     .map((s) => `<span>${icon(s)}${STATE[s].legend}</span>`)
     .join('')
   return `
+    ${asksSection(snap!)}
     <div class="kpis">
       ${kpi('fresh', 'Waiting on you', k.fresh, 'var(--c-waiting)')}
       ${kpi('working', 'Working', k.working, 'var(--c-working)')}
@@ -570,6 +644,7 @@ function searchResults(view: View): string {
 
 function sessions(view: View): string {
   return `
+    ${asksSection(snap!)}
     ${list('Waiting on you', view.fresh, 'Nothing new. All seen or working.')}
     ${list('Working now', view.working, 'No active agents.')}
     ${seenList(view)}`
@@ -637,9 +712,10 @@ function header(): string {
 }
 
 function tabs(view: View): string {
+  const asks = snap?.asks?.length ?? 0
   const t = (id: Tab, label: string, n?: number) =>
     `<button role="tab" data-tab="${id}" aria-selected="${tab === id}">${label}${n !== undefined ? `<span class="n">${n}</span>` : ''}</button>`
-  return `<nav role="tablist">${t('overview', 'Overview')}${t('sessions', 'Sessions', view.kpis.fresh)}${t('worktrees', 'Worktrees', view.kpis.worktrees)}${t('prs', 'PRs', view.prs.active)}</nav>`
+  return `<nav role="tablist">${t('overview', 'Overview')}${t('sessions', 'Sessions', view.kpis.fresh + asks)}${t('worktrees', 'Worktrees', view.kpis.worktrees)}${t('prs', 'PRs', view.prs.active)}</nav>`
 }
 
 /**
@@ -686,6 +762,7 @@ document.addEventListener('selectionchange', () => {
 
 function draw(): void {
   rows = new Map()
+  askRows = new Map()
   prByWorkspace = new Map(snap ? snap.worktrees.flatMap((w) => (w.pr ? [[w.workspaceId, w.pr] as const] : [])) : [])
   if (!snap) {
     top.innerHTML = header()
@@ -700,6 +777,7 @@ function draw(): void {
   hereSessions = [...snap.waiting, ...snap.working].filter((a) => a.workspaceId === here).length
   const alerts = [
     error ? `<div class="alert" style="--c:var(--c-blocked)">${esc(error)}</div>` : '',
+    notice ? `<div class="alert" style="--c:var(--c-waiting)">${esc(notice)}</div>` : '',
     snap.enrichmentError
       ? `<div class="alert" style="--c:var(--c-waiting)">Some details are missing: ${esc(snap.enrichmentError)}</div>`
       : ''
@@ -785,9 +863,12 @@ document.body.addEventListener('click', (event) => {
     openPr(pr.dataset.pr)
     return
   }
-  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ws],[data-tab],[data-kpi],[data-project]')
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ask],[data-ws],[data-tab],[data-kpi],[data-project]')
   if (!target) return
-  if (target.dataset.kpi) {
+  if (target.dataset.ask) {
+    const ask = askRows.get(target.dataset.ask)
+    if (ask) openAsk(ask)
+  } else if (target.dataset.kpi) {
     const key = target.dataset.kpi as KpiKey
     openKpi = openKpi === key ? null : key
     render()
@@ -804,6 +885,7 @@ document.body.addEventListener('click', (event) => {
     // A tab shows that tab, so it ends a search that would hide it.
     setQuery('')
     opened = {}
+    notice = null
     tab = target.dataset.tab as Tab
     window.scrollTo(0, 0)
     render()

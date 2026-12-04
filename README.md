@@ -46,6 +46,7 @@ Let's get back to work 🙂
 - 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.
 - 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** what needs you most, with its last message: permissions, then questions, then idle, then finished; newest first in each, and finished ones older than a day left to the Sessions tab.
+- 🙋 **Bots that need your decision:** a bot's item waiting on you (Orca's *Needs you*, on the bot's page and in the phone app) sits at the top of Overview and Sessions; ▾ reads the whole question and its choices, a click opens the bot where you answer it.
 - 📖 **Read it without leaving:** ▾ on a session shows what its terminal shows now, right under it, on any machine. On a chat it shows what the chat waits on you for (a permission, a question), then its last answer.
 - 👀 **Put seen sessions aside:** a finished one you open dims in place, marked opened, and moves to "already seen" when you change tabs; it stops counting as pending until the agent moves again.
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
@@ -103,6 +104,9 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 - **Click a session** → focuses its terminal; a chat opens its own tab, where its permission and
   question cards are. If Orca won't bring the chat forward, its workspace opens and the panel says so.
+- **Click a bot's item (`DECIDE`)** → opens that bot in Orca, at the item's chat; answer it in the
+  right sidebar, **Home → Needs you**. Pit Wall can't answer it for you: Orca takes an item's answer
+  only in its own window or phone app.
 - **Click a session's `#123`** → opens its PR on GitHub. Only sessions whose
   worktree has a PR show it.
 - **Click a worktree or a PR** → opens the worktree.
@@ -150,6 +154,11 @@ With *Reduce motion* turned on in macOS, nothing moves.
   gives it (`paneKey`: `structured-agent-session-<id>:<leaf>`) with the same `terminal.reveal` as
   above. When neither works, the click opens its workspace (never another terminal of it) and the
   panel says the chat has to be picked by hand.
+- **Bots' items:** `orca bot list`, then `orca bot item list --bot <name> --status needs_you --json`
+  for each bot (six at a time), every 30 s; a click on one makes the next read come within 5 s. A
+  click runs `orca bot chats open <the item's chat> --bot <name> --focus`. Answering is not offered:
+  Orca's `bots.items.owner.comment` turns away every CLI caller ("Only your owner changes items this
+  way, in Orca"), and Pit Wall does not get around that.
 - **Idle:** the API sometimes still says "working" after a session was cut
   off without telling Orca (Esc, Ctrl-C, a half-finished exit). If
   `orca worktree ps` doesn't see that agent working, Pit Wall shows it as
@@ -167,7 +176,7 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca, run `orca worktree ps` and `orca environment list`, reveal a paired server's session or a chat's tab in this window when you click it, and read a chat (`orca agent read`) when you expand it |
+| `trusted-worker` | Its own Node process, to read Orca, run `orca worktree ps` and `orca environment list`, reveal a paired server's session or a chat's tab in this window when you click it, and read a chat (`orca agent read`) when you expand it, list bots' items waiting on you (`orca bot item list`) and open a bot's chat when you click one |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
 | `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |

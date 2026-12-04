@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, chatText, flatten, readable, screenText, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
+import { botAsks, buildSnapshot, chatText, flatten, sortAsks, readable, screenText, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
 
 const NOW = 1_000_000_000
 
@@ -424,4 +424,55 @@ test('chatText puts what the chat waits on first, then its last answer', () => {
     '🔒 Needs your approval: Run a command?\n? Asks you: Which branch?\nOpen the chat to answer.\n\nI need to run the migration.\n\nThen test.'
   )
   assert.equal(chatText([{ kind: 'message', role: 'assistant', text: 'Done.' }]), 'Done.')
+})
+
+test('botAsks keeps only items waiting on you, with their question and quick replies', () => {
+  const asks = botAsks('产品经理', [
+    {
+      uid: 'u1',
+      number: 128,
+      title: '账号安全',
+      status: 'needs_you',
+      chat: { id: 'c1' },
+      question: {
+        text: 'Context **here**.\n\n1. Window?\n   - 07:00',
+        gist: 'Context [here](https://x).',
+        decisions: [
+          { question: 'Window?', replies: [{ label: '07:00', recommended: true }, { label: '02:00', detail: 'night' }] },
+          { question: '', replies: [] },
+          { question: 'Which?', replies: [{ label: '' }, { label: 'A' }], multi: true }
+        ]
+      },
+      lastActivityAt: 20
+    },
+    { uid: 'u2', number: 7, title: 'Working on it', status: 'in_progress', lastActivityAt: 1 },
+    { uid: 'u3', number: 9, title: '', status: 'needs_you', chat: null, question: null, updatedAt: 5 }
+  ])
+  assert.deepEqual(asks, [
+    {
+      key: 'ask:u1',
+      bot: '产品经理',
+      number: 128,
+      title: '账号安全',
+      gist: 'Context here.',
+      text: 'Context **here**.\n\n1. Window?\n   - 07:00',
+      decisions: [
+        {
+          question: 'Window?',
+          replies: [
+            { label: '07:00', detail: null, recommended: true },
+            { label: '02:00', detail: 'night', recommended: false }
+          ],
+          multi: false
+        },
+        { question: 'Which?', replies: [{ label: 'A', detail: null, recommended: false }], multi: true }
+      ],
+      chatId: 'c1',
+      since: 20
+    },
+    { key: 'ask:u3', bot: '产品经理', number: 9, title: '#9', gist: null, text: null, decisions: [], chatId: null, since: 5 }
+  ])
+  assert.deepEqual(botAsks('x', null), [])
+  // The one waiting longest comes first, across bots.
+  assert.deepEqual(sortAsks([...asks, ...botAsks('调度员', [{ number: 174, status: 'needs_you', lastActivityAt: 1 }])]).map((a) => a.number), [174, 9, 128])
 })
