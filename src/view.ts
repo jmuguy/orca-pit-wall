@@ -121,6 +121,17 @@ export function buildView(snap: Snapshot, seen: Seen, opened: Seen = {}): View {
   }
 }
 
+/** The snapshot's sessions and worktrees on one machine (null: this one): the org chart's machine filter. */
+export function onHost(snap: Snapshot, hostId: string | null): Snapshot {
+  const there = (r: { hostId?: string | null }): boolean => (r.hostId ?? null) === hostId
+  return {
+    ...snap,
+    waiting: snap.waiting.filter(there),
+    working: snap.working.filter(there),
+    worktrees: snap.worktrees.filter(there)
+  }
+}
+
 /** A counter at the top of the Overview; clicking one opens its list in place. */
 export type KpiKey = keyof View['kpis']
 

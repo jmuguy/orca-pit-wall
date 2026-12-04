@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { sampleSnapshot } from './fixtures'
 import type { AgentRow } from './protocol'
-import { buildView, groupPrs, groupWorktrees, KPI_KEYS, kpiList, pruneSeen, searchSessions, seenKey } from './view'
+import { buildView, groupPrs, groupWorktrees, KPI_KEYS, kpiList, onHost, pruneSeen, searchSessions, seenKey } from './view'
 
 const NOW = 2_000_000_000_000
 
@@ -220,4 +220,19 @@ test('inside a project box: working first, then waiting on you, then seen, newes
   assert.deepEqual(box.sessions.map((a) => a.key), [
     'work-new', 'work-old', 'new-done', 'old-question', 'old-done', 'seen-new', 'seen-old'
   ])
+})
+
+test('the machine filter keeps one machine\'s sessions and worktrees; null is this machine', () => {
+  const snap = sampleSnapshot(NOW)
+  snap.waiting[0] = { ...snap.waiting[0], hostId: 'env-mini' }
+  snap.worktrees[0] = { ...snap.worktrees[0], hostId: 'env-mini' }
+  const keys = (s: typeof snap) => [...s.waiting, ...s.working].map((a) => a.key).sort()
+  assert.deepEqual(keys(onHost(snap, 'env-mini')), ['a1'])
+  assert.deepEqual(keys(onHost(snap, null)), ['a2', 'a3'])
+  assert.deepEqual(keys(onHost(snap, 'env-gone')), [])
+  assert.equal(onHost(snap, 'env-mini').worktrees.length, 1)
+  assert.equal(onHost(snap, null).worktrees.length, snap.worktrees.length - 1)
+  // The chart built from it counts only that machine.
+  assert.equal(buildView(onHost(snap, 'env-mini'), {}).kpis.sessions, 1)
+  assert.equal(snap.waiting.length + snap.working.length, 3, 'the snapshot itself is left whole')
 })

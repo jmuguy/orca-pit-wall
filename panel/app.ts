@@ -10,6 +10,7 @@ import {
   isSeenNow,
   groupWorktrees,
   kpiList,
+  onHost,
   pruneSeen,
   searchSessions,
   searchTerms,
@@ -80,6 +81,8 @@ const canExpand = (a: AgentRow): boolean =>
 let tab: Tab = 'overview'
 /** The counter whose list is open under the counters, if any. */
 let openKpi: KpiKey | null = null
+/** The machine the org chart shows (null: this one); undefined shows every machine. */
+let pickedHost: string | null | undefined = undefined
 /** Worktrees listed under the Worktrees counter before "see all". */
 const KPI_WORKTREES_SHOWN = 30
 let error: string | null = null
@@ -280,13 +283,35 @@ const hostDot = (hostId: string | null | undefined): string =>
   manyHosts() ? `<span class="host-dot" style="--hc:${hostColor(hostId)}" title="${esc(hostName(hostId))}"></span>` : ''
 /** Sessions on a paired server open in this window too; the tooltip says which machine runs them. */
 const remoteTitle = (hostId: string | null | undefined): string => (hostId ? ` · on ${hostName(hostId)}` : '')
+/** `data-host` of the All button; a machine's is its id, this one's is empty. */
+const ALL_HOSTS = '*'
+
+/** The machines over the org chart, as a filter: All, then each machine with its open sessions. */
 function hostLegend(): string {
-  if (!manyHosts()) return ''
-  return `<div class="hosts">${(snap?.hosts ?? [])
-    .map((h) => `<span>${hostDot(h.id)}${esc(h.name)}</span>`)
+  if (!manyHosts() || !snap) return ''
+  const all = [...snap.waiting, ...snap.working]
+  const count = (id: string | null): number => all.filter((a) => (a.hostId ?? null) === id).length
+  const chip = (key: string, label: string, n: number, on: boolean, title: string, style = ''): string =>
+    `<button class="host-pick${on ? ' on' : ''}" data-host="${esc(key)}" aria-pressed="${on}" title="${esc(title)}"${style}>${label}<span class="n">${n}</span></button>`
+  return `<div class="hosts" role="group" aria-label="Machines">${chip(
+    ALL_HOSTS,
+    'All',
+    all.length,
+    pickedHost === undefined,
+    'Sessions on every machine'
+  )}${(snap.hosts ?? [])
+    .map((h) =>
+      chip(
+        h.id ?? '',
+        hostDot(h.id) + esc(h.name),
+        count(h.id),
+        pickedHost === h.id,
+        pickedHost === h.id ? 'Back to every machine' : `Only the sessions open on ${h.name}`,
+        hostStyle(h.id)
+      )
+    )
     .join('')}</div>`
 }
-
 function rowId(a: AgentRow): string {
   rows.set(a.key, a)
   return esc(a.key)
@@ -591,6 +616,11 @@ function overview(view: View): string {
   const legend = (['blocked', 'waiting', 'idle', 'done', 'working'] as RowState[])
     .map((s) => `<span>${icon(s)}${STATE[s].legend}</span>`)
     .join('')
+  // A machine that left (unpaired, or the only one now) shows every machine again.
+  if (pickedHost !== undefined && !(manyHosts() && snap!.hosts!.some((h) => h.id === pickedHost))) pickedHost = undefined
+  const chart = pickedHost === undefined ? view : buildView(onHost(snap!, pickedHost), seen, opened)
+  const n = chart.kpis.sessions
+  const on = pickedHost === undefined ? '' : ` on ${hostName(pickedHost)}`
   return `
     ${asksSection(snap!)}
     <div class="kpis">
@@ -605,12 +635,12 @@ function overview(view: View): string {
     <div class="chart" id="chart">
       <svg class="wires" id="wires"></svg>
       <div class="me" id="me"><span class="badge">YOU</span>
-        <div><b>You · in command</b><small>${k.sessions} open session${k.sessions === 1 ? '' : 's'}</small></div></div>
+        <div><b>You · in command</b><small>${n} open session${n === 1 ? '' : 's'}${esc(on)}</small></div></div>
       ${hostLegend()}
       ${
-        view.offices.length
-          ? `<div class="offices">${view.offices.map(office).join('')}</div>`
-          : `<div class="empty">No open sessions.</div>`
+        chart.offices.length
+          ? `<div class="offices">${chart.offices.map(office).join('')}</div>`
+          : `<div class="empty">No open sessions${esc(on)}.</div>`
       }
       <div class="legend">${legend}</div>
     </div>
@@ -863,9 +893,14 @@ document.body.addEventListener('click', (event) => {
     openPr(pr.dataset.pr)
     return
   }
-  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ask],[data-ws],[data-tab],[data-kpi],[data-project]')
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ask],[data-ws],[data-tab],[data-kpi],[data-project],[data-host]')
   if (!target) return
-  if (target.dataset.ask) {
+  if (target.dataset.host !== undefined) {
+    // A machine shows only its sessions in the org chart; All, or that machine again, shows every one.
+    const id = target.dataset.host === ALL_HOSTS ? undefined : target.dataset.host || null
+    pickedHost = id === pickedHost ? undefined : id
+    render()
+  } else if (target.dataset.ask) {
     const ask = askRows.get(target.dataset.ask)
     if (ask) openAsk(ask)
   } else if (target.dataset.kpi) {

@@ -43,7 +43,7 @@ Let's get back to work 🙂
 - 🔎 **Search sessions:** press `/` and type: title, project, worktree, last message, tool, agent, machine, state or PR, every word must match.
 - 🔢 **Counters that open:** click Waiting on you, Working, Idle, Sessions, Projects or Worktrees to list what it counts, right there.
 - 🗺 **Org chart:** you → projects → open sessions, with the projects that need you first.
-- 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window.
+- 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour, and a click opens them in this window. Click a machine over the org chart to see only its sessions there, All to see every machine again.
 - 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** what needs you most, with its last message: permissions, then questions, then idle, then finished; newest first in each, and finished ones older than a day left to the Sessions tab.
 - 🙋 **Bots that need your decision:** a bot's item waiting on you (Orca's *Needs you*, on the bot's page and in the phone app) sits at the top of Overview and Sessions; ▾ reads the whole question and its choices, a click opens the bot where you answer it.
